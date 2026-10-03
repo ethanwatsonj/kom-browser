@@ -1,0 +1,15 @@
+appId: com.malo.desktop
+productName: Malo
+directories:
+  output: release
+files:
+  - out
+  - package.json
+mac:
+  category: public.app-category.productivity
+  target: dmg
+  hardenedRuntime: true
+  gatekeeperAssess: false
+publish:
+  provider: generic
+  url: https://example.invalid/malo

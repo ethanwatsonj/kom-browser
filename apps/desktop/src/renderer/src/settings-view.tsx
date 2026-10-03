@@ -1,0 +1,162 @@
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { malo } from "./api";
+import type { Settings } from "./types";
+
+const SECRET_FIELDS = [
+  ["anthropic", "Anthropic"],
+  ["openai", "OpenAI"],
+  ["exa", "Exa"],
+  ["brave", "Brave Search"],
+  ["ticketmaster", "Ticketmaster"],
+  ["songkick", "Songkick"],
+  ["bandsintown", "Bandsintown app id"],
+] as const;
+
+export function SettingsView({
+  settings,
+  onChange,
+  onImport,
+}: {
+  settings: Settings;
+  onChange: (settings: Settings) => void;
+  onImport: (id: string) => Promise<void>;
+}) {
+  const [history, setHistory] = useState<{ id: string; title: string; url: string; visitedAt: string }[]>([]);
+  const [downloads, setDownloads] = useState<{ id: string; filename: string; state: string }[]>([]);
+
+  useEffect(() => {
+    void malo().history().then(setHistory);
+    void malo().downloads().then(setDownloads);
+  }, []);
+
+  async function save(key: string, value: string) {
+    const next = await malo().setSetting(key, value);
+    onChange(next);
+  }
+
+  return (
+    <ScrollArea className="min-h-0 flex-1">
+      <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-8 py-8">
+        <div className="flex flex-col gap-1">
+          <h1 className="text-2xl font-medium tracking-tight">Settings</h1>
+          <p className="text-sm text-muted-foreground">Keys stay in the macOS Keychain. Pages never see them.</p>
+        </div>
+        <Tabs defaultValue="keys">
+          <TabsList>
+            <TabsTrigger value="keys">Keys</TabsTrigger>
+            <TabsTrigger value="caps">Caps</TabsTrigger>
+            <TabsTrigger value="browser">Browser</TabsTrigger>
+            <TabsTrigger value="about">About</TabsTrigger>
+          </TabsList>
+          <TabsContent value="keys" className="pt-4">
+            <FieldGroup>
+              {SECRET_FIELDS.map(([name, label]) => (
+                <SecretField
+                  key={name}
+                  name={name}
+                  label={label}
+                  saved={Boolean(settings.secrets[name])}
+                  onSaved={async () => onChange({ ...settings, secrets: await malo().state().then((state) => state.settings.secrets) })}
+                />
+              ))}
+              <Field>
+                <FieldLabel htmlFor="model">Model name</FieldLabel>
+                <Input id="model" defaultValue={settings.modelName} placeholder="claude-haiku-4-5 or gpt-4o-mini" onBlur={(event) => void save("model.name", event.target.value)} />
+                <FieldDescription>Leave blank for the default small model. Anthropic is used when that key is set.</FieldDescription>
+              </Field>
+            </FieldGroup>
+          </TabsContent>
+          <TabsContent value="caps" className="pt-4">
+            <FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="per-run">Per-run cap (USD)</FieldLabel>
+                <Input id="per-run" defaultValue={settings.perRunUsd} onBlur={(event) => void save("cost.perRunUsd", event.target.value)} />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="monthly">Monthly cap (USD)</FieldLabel>
+                <Input id="monthly" defaultValue={settings.monthlyUsd} onBlur={(event) => void save("cost.monthlyUsd", event.target.value)} />
+                <FieldDescription>${settings.spentThisMonth.toFixed(2)} spent this month. Figures for model tokens are estimates.</FieldDescription>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="home">Default location</FieldLabel>
+                <Input id="home" defaultValue={settings.location} onBlur={(event) => void save("location", event.target.value)} />
+              </Field>
+            </FieldGroup>
+          </TabsContent>
+          <TabsContent value="browser" className="flex flex-col gap-4 pt-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-medium">History</h2>
+              <Button variant="outline" size="sm" onClick={() => void malo().clearHistory().then(() => setHistory([]))}>
+                Clear
+              </Button>
+            </div>
+            {history.length === 0 ? <p className="text-sm text-muted-foreground">No history yet. Private tabs are not stored.</p> : null}
+            {history.slice(0, 30).map((entry) => (
+              <p key={entry.id} className="truncate text-sm">{entry.title}</p>
+            ))}
+            <h2 className="text-sm font-medium">Downloads</h2>
+            {downloads.length === 0 ? <p className="text-sm text-muted-foreground">No downloads yet.</p> : null}
+            {downloads.map((entry) => (
+              <p key={entry.id} className="text-sm">{entry.filename} · {entry.state}</p>
+            ))}
+            <Button
+              variant="outline"
+              onClick={() => {
+                void malo()
+                  .importCommunity()
+                  .then((id) => {
+                    if (id) return onImport(id);
+                  })
+                  .catch((error: Error) => toast.error(error.message));
+              }}
+            >
+              Import a community file
+            </Button>
+          </TabsContent>
+          <TabsContent value="about" className="flex flex-col gap-3 pt-4">
+            <p className="text-sm">Malo {settings.version}. A companion browser for community time, not a Chrome replacement.</p>
+            <p className="text-sm text-muted-foreground">
+              Chromium security fixes come from Electron. Packaged builds check for an update on launch when a release feed is configured. Until then, install new builds yourself and stay on the current stable Electron.
+            </p>
+            <p className="text-sm text-muted-foreground">
+              Shortcuts: Command-T new tab, Command-Shift-N private tab, Command-L address, Command-F find, Command-[ and Command-] back and forward.
+            </p>
+          </TabsContent>
+        </Tabs>
+      </div>
+    </ScrollArea>
+  );
+}
+
+function SecretField({ name, label, saved, onSaved }: { name: string; label: string; saved: boolean; onSaved: () => Promise<void> }) {
+  const [value, setValue] = useState("");
+  return (
+    <Field>
+      <FieldLabel htmlFor={name}>{label}</FieldLabel>
+      <div className="flex gap-2">
+        <Input id={name} type="password" value={value} placeholder={saved ? "Saved in Keychain" : "Not set"} onChange={(event) => setValue(event.target.value)} />
+        <Button
+          variant="outline"
+          onClick={() => {
+            void malo()
+              .setSecret(name, value)
+              .then(() => {
+                setValue("");
+                toast.success(value ? "Key saved." : "Key removed.");
+                return onSaved();
+              })
+              .catch((error: Error) => toast.error(error.message));
+          }}
+        >
+          {value ? "Save" : saved ? "Clear" : "Save"}
+        </Button>
+      </div>
+    </Field>
+  );
+}

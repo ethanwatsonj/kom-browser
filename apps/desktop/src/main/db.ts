@@ -1,0 +1,381 @@
+import Database from "better-sqlite3";
+import { desc, eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/better-sqlite3";
+import {
+  MIGRATION_SQL,
+  communitiesTable,
+  downloadsTable,
+  feedbackTable,
+  historyTable,
+  itemsTable,
+  runsTable,
+  settingsTable,
+  sourcesTable,
+  suggestionsTable,
+  defaultEmoji,
+  type Community,
+  type CommunityType,
+  type Feedback,
+  type FeedbackSignal,
+  type Health,
+  type Item,
+  type ItemKind,
+  type JobStatus,
+  type RunRecord,
+  type Schedule,
+  type Source,
+  type SourceKind,
+  type Suggestion,
+  type TasteProfile,
+} from "@malo/core";
+
+type DB = ReturnType<typeof drizzle>;
+
+function jsonList(value: string): string[] {
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((entry): entry is string => typeof entry === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function configOf(value: string): Record<string, string> {
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return Object.fromEntries(
+      Object.entries(parsed).flatMap(([key, entry]) => (typeof entry === "string" ? [[key, entry]] : [])),
+    );
+  } catch {
+    return {};
+  }
+}
+
+export class Store {
+  readonly sqlite: Database.Database;
+  readonly db: DB;
+
+  constructor(filename: string) {
+    this.sqlite = new Database(filename);
+    this.sqlite.pragma("journal_mode = WAL");
+    this.sqlite.pragma("foreign_keys = ON");
+    this.sqlite.exec(MIGRATION_SQL);
+    const columns = this.sqlite.prepare("PRAGMA table_info(communities)").all() as { name: string }[];
+    if (!columns.some((column) => column.name === "emoji")) {
+      this.sqlite.exec("ALTER TABLE communities ADD COLUMN emoji TEXT NOT NULL DEFAULT ''");
+    }
+    this.db = drizzle(this.sqlite);
+    this.ensure("cost.perRunUsd", "2");
+    this.ensure("cost.monthlyUsd", "20");
+    this.ensure("location", "");
+    this.ensure("model.provider", "anthropic");
+    this.ensure("model.name", "");
+    this.ensure("search.provider", "exa");
+  }
+
+  private ensure(key: string, value: string) {
+    const existing = this.db.select().from(settingsTable).where(eq(settingsTable.key, key)).get();
+    if (!existing) this.db.insert(settingsTable).values({ key, value }).run();
+  }
+
+  setting(key: string): string {
+    return this.db.select().from(settingsTable).where(eq(settingsTable.key, key)).get()?.value ?? "";
+  }
+
+  setSetting(key: string, value: string) {
+    this.db.insert(settingsTable).values({ key, value }).onConflictDoUpdate({ target: settingsTable.key, set: { value } }).run();
+  }
+
+  monthSpend(month: string): number {
+    const rows = this.db.select().from(runsTable).all();
+    return rows.filter((row) => row.startedAt.startsWith(month)).reduce((sum, row) => sum + row.costUsd, 0);
+  }
+
+  communities(): Community[] {
+    return this.db.select().from(communitiesTable).all().map(mapCommunity);
+  }
+
+  community(id: string): Community | null {
+    const row = this.db.select().from(communitiesTable).where(eq(communitiesTable.id, id)).get();
+    return row ? mapCommunity(row) : null;
+  }
+
+  saveCommunity(community: Community) {
+    const values = {
+      id: community.id,
+      name: community.name,
+      emoji: community.emoji,
+      type: community.type,
+      description: community.description,
+      tasteAbout: community.taste.about,
+      tasteInclude: JSON.stringify(community.taste.include),
+      tasteExclude: JSON.stringify(community.taste.exclude),
+      tasteExamples: JSON.stringify(community.taste.examples),
+      schedule: community.schedule,
+      captureEnabled: community.captureEnabled ? 1 : 0,
+      location: community.location,
+      profileText: community.profileText,
+      lastRunAt: community.lastRunAt,
+      createdAt: community.createdAt,
+    };
+    const existing = this.community(community.id);
+    if (existing) {
+      this.db.update(communitiesTable).set(values).where(eq(communitiesTable.id, community.id)).run();
+    } else {
+      this.db.insert(communitiesTable).values(values).run();
+    }
+  }
+
+  deleteCommunity(id: string) {
+    this.db.delete(feedbackTable).where(eq(feedbackTable.communityId, id)).run();
+    this.db.delete(itemsTable).where(eq(itemsTable.communityId, id)).run();
+    this.db.delete(sourcesTable).where(eq(sourcesTable.communityId, id)).run();
+    this.db.delete(suggestionsTable).where(eq(suggestionsTable.communityId, id)).run();
+    this.db.delete(runsTable).where(eq(runsTable.communityId, id)).run();
+    this.db.delete(communitiesTable).where(eq(communitiesTable.id, id)).run();
+  }
+
+  sources(communityId?: string): Source[] {
+    const rows = communityId
+      ? this.db.select().from(sourcesTable).where(eq(sourcesTable.communityId, communityId)).all()
+      : this.db.select().from(sourcesTable).all();
+    return rows.map(mapSource);
+  }
+
+  saveSource(source: Source) {
+    const values = {
+      id: source.id,
+      communityId: source.communityId,
+      kind: source.kind,
+      tier: source.tier,
+      label: source.label,
+      configJson: JSON.stringify(source.config),
+      health: source.health,
+      confirmed: source.confirmed ? 1 : 0,
+      lastError: source.lastError,
+    };
+    const existing = this.db.select().from(sourcesTable).where(eq(sourcesTable.id, source.id)).get();
+    if (existing) this.db.update(sourcesTable).set(values).where(eq(sourcesTable.id, source.id)).run();
+    else this.db.insert(sourcesTable).values(values).run();
+  }
+
+  deleteSource(id: string) {
+    this.db.delete(sourcesTable).where(eq(sourcesTable.id, id)).run();
+  }
+
+  items(communityId?: string): Item[] {
+    const rows = communityId
+      ? this.db.select().from(itemsTable).where(eq(itemsTable.communityId, communityId)).all()
+      : this.db.select().from(itemsTable).all();
+    return rows.map(mapItem);
+  }
+
+  item(id: string): Item | null {
+    const row = this.db.select().from(itemsTable).where(eq(itemsTable.id, id)).get();
+    return row ? mapItem(row) : null;
+  }
+
+  insertItem(item: Item) {
+    this.db.insert(itemsTable).values(itemRow(item)).onConflictDoNothing().run();
+  }
+
+  setItemStatus(id: string, status: JobStatus | null) {
+    this.db.update(itemsTable).set({ status }).where(eq(itemsTable.id, id)).run();
+  }
+
+  feedback(communityId?: string): Feedback[] {
+    const rows = communityId
+      ? this.db.select().from(feedbackTable).where(eq(feedbackTable.communityId, communityId)).all()
+      : this.db.select().from(feedbackTable).all();
+    return rows.map(mapFeedback);
+  }
+
+  addFeedback(entry: Feedback) {
+    this.db.insert(feedbackTable).values({
+      id: entry.id,
+      communityId: entry.communityId,
+      itemId: entry.itemId,
+      url: entry.url,
+      signal: entry.signal,
+      dwellMs: entry.dwellMs,
+      createdAt: entry.createdAt,
+    }).run();
+  }
+
+  suggestions(communityId: string): Suggestion[] {
+    return this.db
+      .select()
+      .from(suggestionsTable)
+      .where(eq(suggestionsTable.communityId, communityId))
+      .all()
+      .map((row) => ({
+        id: row.id,
+        communityId: row.communityId,
+        url: row.url,
+        label: row.label,
+        reason: row.reason,
+        createdAt: row.createdAt,
+      }));
+  }
+
+  addSuggestion(entry: Suggestion) {
+    this.db.insert(suggestionsTable).values(entry).run();
+  }
+
+  suggestion(id: string): Suggestion | null {
+    const row = this.db.select().from(suggestionsTable).where(eq(suggestionsTable.id, id)).get();
+    return row
+      ? { id: row.id, communityId: row.communityId, url: row.url, label: row.label, reason: row.reason, createdAt: row.createdAt }
+      : null;
+  }
+
+  deleteSuggestion(id: string) {
+    this.db.delete(suggestionsTable).where(eq(suggestionsTable.id, id)).run();
+  }
+
+  runs(communityId: string): RunRecord[] {
+    return this.db
+      .select()
+      .from(runsTable)
+      .where(eq(runsTable.communityId, communityId))
+      .orderBy(desc(runsTable.startedAt))
+      .all()
+      .map(mapRun);
+  }
+
+  addRun(run: RunRecord) {
+    this.db.insert(runsTable).values({
+      id: run.id,
+      communityId: run.communityId,
+      startedAt: run.startedAt,
+      finishedAt: run.finishedAt,
+      itemsFound: run.itemsFound,
+      costUsd: run.costUsd,
+      errorsJson: JSON.stringify(run.errors),
+      stopped: run.stopped ? 1 : 0,
+    }).run();
+  }
+
+  history(limit = 100) {
+    return this.db.select().from(historyTable).orderBy(desc(historyTable.visitedAt)).limit(limit).all();
+  }
+
+  addHistory(entry: { id: string; url: string; title: string; visitedAt: string }) {
+    this.db.insert(historyTable).values(entry).run();
+  }
+
+  clearHistory() {
+    this.db.delete(historyTable).run();
+  }
+
+  downloads() {
+    return this.db.select().from(downloadsTable).orderBy(desc(downloadsTable.createdAt)).all();
+  }
+
+  addDownload(entry: { id: string; url: string; filename: string; path: string | null; state: string; createdAt: string }) {
+    this.db.insert(downloadsTable).values(entry).run();
+  }
+
+  setDownload(id: string, state: string, path: string | null) {
+    this.db.update(downloadsTable).set({ state, path }).where(eq(downloadsTable.id, id)).run();
+  }
+}
+
+function mapCommunity(row: typeof communitiesTable.$inferSelect): Community {
+  const taste: TasteProfile = {
+    about: row.tasteAbout,
+    include: jsonList(row.tasteInclude),
+    exclude: jsonList(row.tasteExclude),
+    examples: jsonList(row.tasteExamples),
+  };
+  return {
+    id: row.id,
+    name: row.name,
+    emoji: row.emoji || defaultEmoji(row.type as CommunityType),
+    type: row.type as CommunityType,
+    description: row.description,
+    taste,
+    schedule: row.schedule as Schedule,
+    captureEnabled: row.captureEnabled === 1,
+    location: row.location,
+    profileText: row.profileText,
+    lastRunAt: row.lastRunAt,
+    createdAt: row.createdAt,
+  };
+}
+
+function mapSource(row: typeof sourcesTable.$inferSelect): Source {
+  return {
+    id: row.id,
+    communityId: row.communityId,
+    kind: row.kind as SourceKind,
+    tier: row.tier as Source["tier"],
+    label: row.label,
+    config: configOf(row.configJson),
+    health: row.health as Health,
+    confirmed: row.confirmed === 1,
+    lastError: row.lastError,
+  };
+}
+
+function mapItem(row: typeof itemsTable.$inferSelect): Item {
+  return {
+    id: row.id,
+    communityId: row.communityId,
+    url: row.url,
+    title: row.title,
+    summary: row.summary,
+    kind: row.kind as ItemKind,
+    sourceId: row.sourceId,
+    foundAt: row.foundAt,
+    score: row.score,
+    status: (row.status as JobStatus | null) ?? null,
+    eventDate: row.eventDate,
+    venue: row.venue,
+    price: row.price,
+  };
+}
+
+function itemRow(item: Item) {
+  return {
+    id: item.id,
+    communityId: item.communityId,
+    url: item.url,
+    title: item.title,
+    summary: item.summary,
+    kind: item.kind,
+    sourceId: item.sourceId,
+    foundAt: item.foundAt,
+    score: item.score,
+    status: item.status,
+    eventDate: item.eventDate,
+    venue: item.venue,
+    price: item.price,
+  };
+}
+
+function mapFeedback(row: typeof feedbackTable.$inferSelect): Feedback {
+  return {
+    id: row.id,
+    communityId: row.communityId,
+    itemId: row.itemId,
+    url: row.url,
+    signal: row.signal as FeedbackSignal,
+    dwellMs: row.dwellMs,
+    createdAt: row.createdAt,
+  };
+}
+
+function mapRun(row: typeof runsTable.$inferSelect): RunRecord {
+  return {
+    id: row.id,
+    communityId: row.communityId,
+    startedAt: row.startedAt,
+    finishedAt: row.finishedAt,
+    itemsFound: row.itemsFound,
+    costUsd: row.costUsd,
+    errors: jsonList(row.errorsJson),
+    stopped: row.stopped === 1,
+  };
+}
