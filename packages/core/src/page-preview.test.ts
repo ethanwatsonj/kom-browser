@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { previewFromHtml, readPagePreview } from "./page-preview.ts";
+import { previewFromDocument, previewFromHtml, readPagePreview } from "./page-preview.ts";
 
 const PAGE = "https://rauno.me/craft";
 
@@ -22,6 +22,37 @@ test("page preview reads open graph tags in either attribute order", () => {
   assert.equal(preview.image, "https://rauno.me/og.png");
   assert.equal(preview.icon, "https://rauno.me/favicon.png");
   assert.equal(preview.site, "Rauno");
+});
+
+test("page preview decodes a named dash in the title", () => {
+  const preview = previewFromHtml(
+    `<title>Bibliography &mdash; Hudson River Art Trail</title><meta property="og:site_name" content="Hudson River Art Trail">`,
+    "https://www.hudsonriverschool.org/bibliography",
+  );
+  assert.equal(preview.title, "Bibliography — Hudson River Art Trail");
+  assert.equal(preview.site, "Hudson River Art Trail");
+});
+
+test("page preview reads a label from the open document", () => {
+  const preview = previewFromDocument(
+    {
+      title: "Wine cup",
+      description: "A ceramic cup.",
+      image: "https://images.metmuseum.org/cup.jpg",
+      imageWidth: "1200",
+      imageHeight: "800",
+      icon: "https://www.metmuseum.org/icon.png",
+      site: "The Met",
+    },
+    "https://www.metmuseum.org/art/collection/search/10481",
+  );
+  assert.equal(preview.title, "Wine cup");
+  assert.equal(preview.description, "A ceramic cup.");
+  assert.equal(preview.image, "https://images.metmuseum.org/cup.jpg");
+  assert.equal(preview.imageWidth, 1200);
+  assert.equal(preview.imageHeight, 800);
+  assert.equal(preview.icon, "https://www.metmuseum.org/icon.png");
+  assert.equal(preview.site, "The Met");
 });
 
 test("page preview falls back to the document title and favicon", () => {
@@ -78,11 +109,25 @@ const CASE_STUDY = `<html><head>
   <video src="http://192.168.1.4/private.mp4"></video>
 </body></html>`;
 
+test("page preview keeps the open graph image size", () => {
+  const preview = previewFromHtml(
+    `<meta property="og:image" content="/og.png">
+     <meta property="og:image:width" content="1200">
+     <meta property="og:image:height" content="630">`,
+    PAGE,
+  );
+  assert.equal(preview.image, "https://rauno.me/og.png");
+  assert.equal(preview.imageWidth, 1200);
+  assert.equal(preview.imageHeight, 630);
+});
+
 test("page preview uses the page heading, image, and video when open graph is only the site", () => {
   const preview = previewFromHtml(CASE_STUDY, "https://ethanwatsup.com/assignment-manager");
   assert.equal(preview.title, "SIMnet Assignment Manager");
   assert.match(preview.description, /40,000\+ faculty/);
   assert.equal(preview.image, "https://framerusercontent.com/images/hero.png");
+  assert.equal(preview.imageWidth, 3820);
+  assert.equal(preview.imageHeight, 1612);
   assert.equal(preview.video, "https://framerusercontent.com/assets/demo.mp4");
   assert.equal(preview.site, "ethanwatsup.com");
   assert.equal(preview.icon, "https://ethanwatsup.com/favicon.png");

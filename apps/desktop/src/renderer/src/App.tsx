@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type TransitionEvent } from "react";
 import { bestCaptureMatch, blockKey, canonicalUrl, normalizeAddress, pageOrder, placeFirst, type Community, type CommunityColor } from "@malo/core";
-import { Plus, Settings as SettingsIcon, Xmark } from "iconoir-react";
+import { Globe, Plus, Settings as SettingsIcon, Xmark } from "iconoir-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
@@ -13,7 +13,7 @@ import { CommunitySheet } from "./community-sheet";
 import { FeedView } from "./feed-view";
 import { SETTINGS_SECTIONS, SettingsView, type SettingsSection } from "./settings-view";
 import { SetupView } from "./setup-view";
-import { CommunityIcon } from "./icons";
+import { CommunitiesIcon, CommunityIcon } from "./icons";
 import { NewTabPrompt } from "./new-tab";
 import type { CaptureOffer, CommunityView, FeedItem, Settings, TabDropPreview, TabState } from "./types";
 
@@ -349,6 +349,7 @@ export function App() {
       setComposeId(null);
       if (existing) {
         await malo().activateTab(existing.id);
+        if (itemId) await malo().navigate(existing.id, url, itemId);
       } else {
         const tabId = await malo().newTab(false, communityId);
         await malo().navigate(tabId, url, itemId);
@@ -368,14 +369,21 @@ export function App() {
     setReading(true);
   }
 
-  async function keepTab(tab: TabState) {
-    const id = communityRef.current;
+  async function keepTab(tab: TabState, notify = false) {
+    const id = tab.communityId;
     const preview = previewFromTab(tab);
     if (!id || !preview || savingTab.current) return;
     savingTab.current = true;
     setHeldPreview(preview);
     try {
-      const saved = await malo().saveBlock({ communityId: id, kind: "website", text: "", url: tab.url, title: "" });
+      const pageTitle = tab.title.trim();
+      const saved = await malo().saveBlock({
+        communityId: id,
+        kind: "website",
+        text: "",
+        url: tab.url,
+        title: pageTitle && pageTitle !== "New tab" ? pageTitle : "",
+      });
       const [blocks, layout] = await Promise.all([malo().blocks(id), malo().layout(id)]);
       const pageItems = itemsRef.current.filter((item) => item.communityId === id);
       const current = pageOrder({ blocks, items: pageItems, layout });
@@ -385,6 +393,10 @@ export function App() {
       await malo().saveLayout({ communityId: id, pinned: next.pinned, order: next.order });
       if (communityRef.current === id) setPageEpoch((epoch) => epoch + 1);
       else setHeldPreview(null);
+      if (notify) {
+        const name = communities.find((community) => community.id === id)?.name;
+        toast.success(name ? `Added to ${name}.` : "Added as a block.");
+      }
     } catch (error: unknown) {
       setHeldPreview(null);
       toast.error(error instanceof Error ? error.message : "Could not keep that page.");
@@ -422,9 +434,8 @@ export function App() {
   return (
     <div
       className={cn(
-        "flex h-svh text-foreground",
-        spaceColor || !showPage ? "bg-background" : "community-page",
-        homeBackdrop && "home-backdrop",
+        "flex h-svh bg-background text-foreground",
+        homeBackdrop && "community-page home-backdrop",
       )}
     >
       <aside className="flex w-[72px] shrink-0 flex-col items-center gap-2 pt-12 pb-3">
@@ -433,7 +444,7 @@ export function App() {
           active={communityId === null && screen === "feed" && !reading && !creating}
           onClick={() => void chooseCommunity(null)}
         >
-          <CommunityIcon emoji="🏠" className="size-7" />
+          <CommunitiesIcon className="size-7" />
         </RailButton>
         <Separator className="w-8" />
         <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-2 overflow-y-auto">
@@ -493,17 +504,20 @@ export function App() {
                 closeSetup();
                 setReading(true);
               }}
+              onAddBlock={() => {
+                if (active) void keepTab(active, true);
+              }}
             />
           </div>
         </div>
-        <div className="relative mr-2 mb-2 flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl">
+        <div className="relative mr-2 mb-2 flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-lg">
           <div
             inert={setupMounted ? true : undefined}
             data-dissolved={paneDissolved ? "true" : "false"}
             onTransitionEnd={finishPaneMotion}
-            className="app-frame pane-swap flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl border"
+            className="app-frame pane-swap flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-lg border"
           >
-          <aside className="flex w-56 shrink-0 flex-col border-r bg-background">
+          <aside className="flex w-56 min-w-0 shrink-0 flex-col border-r bg-background">
             {screen === "settings" ? (
               <div className="flex flex-col gap-0.5 px-2 pt-2">
                 {SETTINGS_SECTIONS.map(([id, label]) => (
@@ -512,7 +526,7 @@ export function App() {
                     type="button"
                     aria-current={settingsSection === id ? "page" : undefined}
                     className={cn(
-                      "rounded-lg px-2 py-1.5 text-left text-sm",
+                      "rounded-xs px-2 py-1.5 text-left text-sm",
                       settingsSection === id ? "bg-neutral-400 font-medium" : "hover:bg-neutral-300",
                     )}
                     onClick={() => setSettingsSection(id)}
@@ -523,12 +537,12 @@ export function App() {
               </div>
             ) : (
               <>
-                <div className="px-2 pt-2 pb-1">
+                <div className="min-w-0 px-2 pt-2 pb-1">
                   <button
                     type="button"
                     aria-current={homeActive ? "page" : undefined}
                     className={cn(
-                      "flex w-full items-center truncate rounded-lg px-2 py-1.5 text-left text-sm",
+                      "block w-full min-w-0 truncate rounded-xs px-2 py-1.5 text-left text-sm",
                       homeActive ? "bg-neutral-400 font-medium text-foreground" : "text-muted-foreground hover:bg-neutral-300",
                     )}
                     onClick={() => {
@@ -539,12 +553,12 @@ export function App() {
                     {homeLabel}
                   </button>
                 </div>
-                <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2">
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-0.5 overflow-x-hidden overflow-y-auto px-2 pb-2">
                   {communityTabs.map((tab) => (
                     <div
                       key={tab.id}
                       className={cn(
-                        "group flex items-center rounded-sm text-sm",
+                        "group flex w-full min-w-0 items-center rounded-xs text-sm",
                         tab.active && reading && !holdPage ? "bg-neutral-400 font-medium text-foreground" : "text-muted-foreground hover:bg-neutral-300",
                         dragTab?.id === tab.id && "opacity-40",
                       )}
@@ -552,7 +566,7 @@ export function App() {
                       <button
                         type="button"
                         className={cn(
-                          "min-w-0 flex-1 truncate px-2 py-1.5 text-left",
+                          "flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1.5 text-left",
                           acceptsTabDrop && tab.url && !tab.private && "cursor-grab touch-none",
                         )}
                         onPointerDown={(event) => {
@@ -579,13 +593,21 @@ export function App() {
                           closeSetup();
                         }}
                       >
-                        {tab.private ? "Private" : tab.title || "New tab"}
+                        <TabMark
+                          tab={tab}
+                          community={
+                            tab.sourceCommunityId
+                              ? communities.find((community) => community.id === tab.sourceCommunityId)
+                              : undefined
+                          }
+                        />
+                        <span className="min-w-0 flex-1 truncate">{tab.private ? "Private" : tab.title || "New tab"}</span>
                       </button>
                       <button
                         type="button"
                         aria-label={`Close ${tab.private ? "private tab" : tab.title || "tab"}`}
                         className={cn(
-                          "mr-1 rounded-md p-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+                          "mr-1 shrink-0 rounded-xs p-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
                           tab.active && reading && !holdPage ? "hover:bg-neutral-400" : "hover:bg-neutral-300",
                         )}
                         onClick={() => void malo().closeTab(tab.id)}
@@ -594,9 +616,9 @@ export function App() {
                       </button>
                     </div>
                   ))}
-                  <Button variant="ghost" className="w-full justify-start" onClick={() => openNewTab(false)}>
+                  <Button variant="ghost" className="w-full justify-start rounded-xs font-normal text-muted-foreground" onClick={() => openNewTab(false)}>
                     <Plus data-icon="inline-start" />
-                    New tab
+                    New Tab
                   </Button>
                 </div>
               </>
@@ -675,7 +697,7 @@ export function App() {
             <div
               data-open={setupOpen ? "true" : "false"}
               data-community-color={draftColor}
-              className="app-frame setup-takeover community-page absolute inset-0 z-10 flex min-h-0 flex-col overflow-hidden rounded-xl border"
+              className="app-frame setup-takeover community-page absolute inset-0 z-10 flex min-h-0 flex-col overflow-hidden rounded-lg border"
               onTransitionEnd={finishSetupMotion}
             >
               <SetupView
@@ -714,6 +736,39 @@ function readCommunityView(): CommunityView {
 
 function pageKey(url: string): string | null {
   return canonicalUrl(normalizeAddress(url));
+}
+
+function TabMark({ tab, community }: { tab: TabState; community?: Community }) {
+  if (!tab.url) return <CommunitiesIcon className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />;
+  if (tab.private) return <span className="size-3.5 shrink-0" aria-hidden />;
+  if (community) return <CommunityIcon emoji={community.emoji} color={community.color} className="size-3.5" />;
+  return <SiteFavicon favicon={tab.favicon} url={tab.url} />;
+}
+
+function SiteFavicon({ favicon, url }: { favicon: string; url: string }) {
+  const src = favicon || guessedFavicon(url);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [src]);
+  if (!src || failed) return <Globe className="size-3.5 shrink-0" aria-hidden />;
+  return (
+    <img
+      src={src}
+      alt=""
+      referrerPolicy="no-referrer"
+      className="size-3.5 shrink-0 rounded-sm object-contain"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+function guessedFavicon(url: string): string {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+    return `${parsed.origin}/favicon.ico`;
+  } catch {
+    return "";
+  }
 }
 
 function previewFromTab(tab: TabState): TabDropPreview | null {
@@ -802,7 +857,7 @@ function RailButton({
           <span
             className={cn(
               "pointer-events-none absolute top-1/2 -left-3 w-1 -translate-y-1/2 rounded-r-full bg-foreground transition-all",
-              active ? "h-5 opacity-100" : "h-0 opacity-0 group-hover:h-4 group-hover:opacity-100",
+              active ? "h-6 opacity-100" : "h-0 opacity-0 group-hover:h-4 group-hover:opacity-100",
             )}
           />
           {children}

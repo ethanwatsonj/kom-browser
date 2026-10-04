@@ -23,6 +23,7 @@ import {
   offThePage,
   parseCommunityFile,
   readPagePreview,
+  type PagePreview,
   rankItems,
   serializeCommunity,
   tierFor,
@@ -540,6 +541,37 @@ async function catchUp() {
   }
 }
 
+const pagePreviews = new Map<string, PagePreview>();
+
+async function previewFor(raw: string): Promise<PagePreview> {
+  const key = canonicalUrl(raw) ?? raw;
+  const cached = pagePreviews.get(key);
+  if (cached) return cached;
+  const live = browser ? await browser.readOpenPage(raw) : null;
+  const preview = live && pageLabel(live) ? live : await readPagePreview(raw);
+  if (pageLabel(preview)) {
+    pagePreviews.set(key, preview);
+    rememberPageLabel(key, preview.title);
+  }
+  return preview;
+}
+
+function pageLabel(preview: PagePreview | null): preview is PagePreview {
+  return Boolean(preview && (preview.title || preview.image || preview.description));
+}
+
+function rememberPageLabel(url: string, title: string) {
+  const label = title.trim();
+  const key = canonicalUrl(url);
+  if (!label || !key) return;
+  for (const community of store.communities()) {
+    for (const block of store.blocks(community.id)) {
+      if (block.kind !== "website" || block.title.trim() || canonicalUrl(block.url) !== key) continue;
+      store.updateBlock({ ...block, title: label });
+    }
+  }
+}
+
 function registerIpc() {
   ipcMain.handle("state:get", () => ({
     communities: store.communities(),
@@ -664,7 +696,7 @@ function registerIpc() {
     );
     return layout;
   });
-  ipcMain.handle("block:preview", (_event, url: string) => readPagePreview(String(url ?? "")));
+  ipcMain.handle("block:preview", (_event, url: string) => previewFor(String(url ?? "")));
   ipcMain.handle("block:pickImage", async () => {
     const choice = await dialog.showOpenDialog(frontWindow(), {
       filters: [{ name: "Image", extensions: ["png", "jpg", "jpeg", "gif", "webp", "avif"] }],
@@ -918,7 +950,12 @@ function registerIpc() {
   ipcMain.handle("browser:close", (_event, id: string) => browser.close(id));
   ipcMain.handle("browser:activate", (_event, id: string) => browser.activate(id));
   ipcMain.handle("browser:navigate", async (_event, input: { id: string; address: string; itemId?: string }) => {
-    await browser.navigate(input.id, input.address, input.itemId ? { itemId: input.itemId } : undefined);
+    const item = input.itemId ? store.item(input.itemId) : null;
+    await browser.navigate(
+      input.id,
+      input.address,
+      input.itemId ? { itemId: input.itemId, communityId: item?.communityId ?? null } : undefined,
+    );
   });
   ipcMain.handle("browser:back", (_event, id: string) => browser.back(id));
   ipcMain.handle("browser:forward", (_event, id: string) => browser.forward(id));

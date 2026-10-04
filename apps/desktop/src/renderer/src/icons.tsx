@@ -1,4 +1,4 @@
-import type { ComponentType, SVGProps } from "react";
+import { useId, type ComponentType, SVGProps } from "react";
 import { communityShade, type CommunityColor } from "@malo/core";
 import {
   Archery,
@@ -46,6 +46,43 @@ function Dome({ strokeWidth = 1.5, ...props }: SVGProps<SVGSVGElement>) {
         strokeLinecap="round"
         strokeLinejoin="round"
       />
+    </svg>
+  );
+}
+
+/** Triangulated browser dome used for My Communities. No foundation line.
+ *  Scaled to the 20-unit icon grid and stroked at the community weight (1.75). */
+export function CommunitiesIcon({ strokeWidth = 1.75, ...props }: SVGProps<SVGSVGElement>) {
+  const clipId = useId().replace(/:/g, "");
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="1.5em"
+      height="1.5em"
+      viewBox="0 0 24 24"
+      fill="none"
+      color="currentColor"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      {...props}
+    >
+      <defs>
+        <clipPath id={clipId}>
+          <path d="M2 17.484a10 10.968 0 0 1 20 0Z" />
+        </clipPath>
+      </defs>
+      <g clipPath={`url(#${clipId})`}>
+        <path d="M12 3.806 7.533 12.555" />
+        <path d="M12 3.806v15.484" />
+        <path d="M12 3.806 16.467 12.555" />
+        <path d="M-.903 12.555h25.806" />
+        <path d="M7.533 12.555a5 10.968 0 0 1-.533 4.929" />
+        <path d="M16.467 12.555a5 10.968 0 0 1 .533 4.929" />
+      </g>
+      <path d="M2 17.484a10 10.968 0 0 1 20 0" />
+      <path d="M2 17.484h20" />
     </svg>
   );
 }
@@ -102,6 +139,20 @@ export function CommunityIcon({
       strokeWidth={1.75}
       style={ink ? { color: ink } : undefined}
     />
+  );
+}
+
+export function CommunitiesMark({
+  className,
+  iconClassName,
+}: {
+  className?: string;
+  iconClassName?: string;
+}) {
+  return (
+    <span className={cn("flex size-12 shrink-0 items-center justify-center rounded-2xl", className)}>
+      <CommunitiesIcon className={cn("size-7", iconClassName)} />
+    </span>
   );
 }
 

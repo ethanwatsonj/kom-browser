@@ -1,7 +1,6 @@
 import { applyCommunityProfile, communityProfile, type Community } from "@malo/core";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { malo } from "./api";
 
@@ -55,14 +54,7 @@ export function CommunityProfile({ community, onSaved }: { community: Community;
 
   return (
     <section className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-sm font-semibold">Community profile</h2>
-        {editing ? null : (
-          <Button variant="ghost" size="sm" onClick={beginEdit}>
-            Edit
-          </Button>
-        )}
-      </div>
+      <h2 className="text-sm font-semibold">Community profile</h2>
       {editing ? (
         <Textarea
           aria-label="Community profile"
@@ -86,7 +78,7 @@ export function CommunityProfile({ community, onSaved }: { community: Community;
           }}
         />
       ) : (
-        <button type="button" className="text-left" onClick={beginEdit}>
+        <button type="button" className="cursor-pointer text-left" onClick={beginEdit}>
           {text ? (
             <ProfileText text={text} />
           ) : (

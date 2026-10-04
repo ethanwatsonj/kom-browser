@@ -8,7 +8,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useEffect, useState } from "react";
 import { malo } from "./api";
 import { PageBlocks } from "./page-blocks";
-import { CommunityMark } from "./icons";
+import { CommunitiesMark, CommunityMark } from "./icons";
 import { CommunityPreview } from "./community-preview";
 import { GalleryView } from "./gallery-view";
 import { LinkPreview } from "./link-preview";
@@ -71,83 +71,78 @@ export function FeedView({
     onChanged();
   }
 
+  function lookForMore() {
+    setRefreshing(true);
+    void onRefresh().finally(() => setRefreshing(false));
+  }
+
   const showPreview = !community && communities.length === 0 && items.length === 0;
 
   if (view === "gallery") {
     return (
       <ScrollArea data-tab-drop={acceptsTabDrop ? "" : undefined} className="min-h-0 flex-1">
-        <div className="flex items-center justify-between gap-4 px-8 pt-8 pb-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <CommunityMark emoji={community?.emoji ?? "🏠"} color={community?.color} className="size-14 rounded-2xl" emojiClassName="size-8" />
-            <h1 className="min-w-0 font-heading text-2xl tracking-tight">{title}</h1>
+        <div className="px-6 pt-10 pb-10">
+          <div className="flex items-center justify-between gap-4 pb-2">
+            <div className="flex min-w-0 items-center gap-2">
+              {community ? (
+                <CommunityMark emoji={community.emoji} color={community.color} className="size-14 rounded-2xl" emojiClassName="size-8" />
+              ) : (
+                <CommunitiesMark className="size-14 rounded-2xl" iconClassName="size-8" />
+              )}
+              <h1 className="min-w-0 font-heading text-2xl tracking-tight">{title}</h1>
+            </div>
+            {community ? (
+              <div className="flex gap-2">
+                <LookForMoreButton refreshing={refreshing} onClick={lookForMore} />
+                <DetailsButton onClick={onManage} />
+              </div>
+            ) : showPreview ? (
+              <Button className="bg-neutral-700 text-background hover:bg-neutral-800" onClick={onCreate}>
+                <Plus data-icon="inline-start" />
+                New community
+              </Button>
+            ) : null}
           </div>
-          {community ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label="Details" onClick={onManage}>
-                  <DetailsDots className="size-4" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>Details</TooltipContent>
-            </Tooltip>
-          ) : showPreview ? (
-            <Button className="bg-neutral-700 text-background hover:bg-neutral-800" onClick={onCreate}>
-              <Plus data-icon="inline-start" />
-              New community
-            </Button>
-          ) : null}
+          {showPreview ? (
+            <CommunityPreview />
+          ) : (
+            <GalleryView
+              communityId={community?.id ?? null}
+              communities={communities}
+              items={items}
+              itemsReady={itemsReady}
+              showCommunity={!community}
+              onOpenItem={onOpen}
+              onOpenUrl={onOpenUrl}
+              onOpenCommunity={onOpenCommunity}
+              onLike={like}
+              onSkip={(item) => void skip(item).catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Could not skip that."))}
+              dropPreview={dropPreview}
+              epoch={pageEpoch}
+              onLoaded={onPageLoaded}
+            />
+          )}
         </div>
-        {showPreview ? (
-          <CommunityPreview />
-        ) : (
-          <GalleryView
-            communityId={community?.id ?? null}
-            communities={communities}
-            items={items}
-            itemsReady={itemsReady}
-            showCommunity={!community}
-            onOpenItem={onOpen}
-            onOpenUrl={onOpenUrl}
-            onLike={like}
-            onSkip={(item) => void skip(item).catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Could not skip that."))}
-            dropPreview={dropPreview}
-            epoch={pageEpoch}
-            onLoaded={onPageLoaded}
-          />
-        )}
       </ScrollArea>
     );
   }
 
   return (
     <ScrollArea data-tab-drop={acceptsTabDrop ? "" : undefined} className="min-h-0 flex-1">
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-8 py-8">
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 py-10">
         <div className="flex items-start justify-between gap-4">
           <div className="flex min-w-0 items-center gap-2">
-            <CommunityMark emoji={community?.emoji ?? "🏠"} color={community?.color} className="size-14 rounded-2xl" emojiClassName="size-8" />
+            {community ? (
+              <CommunityMark emoji={community.emoji} color={community.color} className="size-14 rounded-2xl" emojiClassName="size-8" />
+            ) : (
+              <CommunitiesMark className="size-14 rounded-2xl" iconClassName="size-8" />
+            )}
             <h1 className="min-w-0 font-heading text-2xl tracking-tight">{title}</h1>
           </div>
           {community ? (
             <div className="flex gap-2">
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button variant="ghost" size="icon" aria-label="Details" onClick={onManage}>
-                    <DetailsDots className="size-4" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>Details</TooltipContent>
-              </Tooltip>
-              <Button
-                variant="ghost"
-                disabled={refreshing}
-                onClick={() => {
-                  setRefreshing(true);
-                  void onRefresh().finally(() => setRefreshing(false));
-                }}
-              >
-                {refreshing ? <NewsDance /> : null}
-                Look for news
-              </Button>
+              <LookForMoreButton refreshing={refreshing} onClick={lookForMore} />
+              <DetailsButton onClick={onManage} />
             </div>
           ) : null}
         </div>
@@ -219,6 +214,28 @@ function HomeEmpty({ onCreate }: { onCreate: () => void }) {
         </Button>
       </EmptyContent>
     </Empty>
+  );
+}
+
+function DetailsButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button variant="ghost" size="icon" aria-label="Details" onClick={onClick}>
+          <DetailsDots className="size-4" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>Details</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function LookForMoreButton({ refreshing, onClick }: { refreshing: boolean; onClick: () => void }) {
+  return (
+    <Button variant="ghost" disabled={refreshing} onClick={onClick}>
+      {refreshing ? <NewsDance /> : null}
+      Look for More
+    </Button>
   );
 }
 
@@ -303,7 +320,7 @@ function ItemBlock({
 
 function ItemActions({ liked, onLike, onSkip }: { liked: boolean; onLike: () => void; onSkip: () => void }) {
   return (
-    <div className="ml-1 -mr-8 w-7 shrink-0">
+    <div className="ml-1 -mr-6 w-7 shrink-0">
       <div className="flex flex-col items-center gap-0.5 pt-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
         <Tooltip>
           <TooltipTrigger asChild>

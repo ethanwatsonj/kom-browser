@@ -152,7 +152,7 @@ export function CommunityPreview() {
 
   return (
     <div onMouseEnter={() => { hold.current = true; }} onMouseLeave={() => { hold.current = false; }}>
-      <div className="flex items-center gap-3 px-8 pt-2">
+      <div className="flex items-center gap-3 pt-2">
         <p className="min-w-0 text-sm text-muted-foreground">Preview · an example of a community you could make</p>
         <div className="flex shrink-0 items-center" role="tablist" aria-label="Example communities">
           {PREVIEWS.map((entry, entryIndex) => (
@@ -171,7 +171,7 @@ export function CommunityPreview() {
         </div>
       </div>
       <div className="preview-swap" data-shown={shown ? "true" : "false"}>
-        <div className="flex items-center gap-2 px-8 pt-4 pb-1">
+        <div className="flex items-center gap-2 pt-4 pb-1">
           <CommunityMark emoji={preview.emoji} color={preview.color} className="size-10 rounded-xl" emojiClassName="size-6" />
           <h2 className="font-heading text-xl tracking-tight" aria-live="polite">{preview.name}</h2>
         </div>

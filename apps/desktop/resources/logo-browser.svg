@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <clipPath id="dome">
+      <path d="M4.25 14.6a7.75 8.5 0 0 1 15.5 0Z" />
+    </clipPath>
+  </defs>
+  <!-- Globe grid clipped to the dome: latitude, center meridian, side meridians. -->
+  <g clip-path="url(#dome)" stroke="#000" stroke-width="1.5" stroke-linecap="round">
+    <path d="M2 10.78h20" />
+    <path d="M12 4v12" />
+    <path d="M8.125 14.6a3.875 8.5 0 0 1 7.75 0" />
+  </g>
+  <!-- Dome and foundation, same geometry as the in-app mark. -->
+  <path
+    d="M4.25 14.6a7.75 8.5 0 0 1 15.5 0"
+    stroke="#000"
+    stroke-width="1.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path d="M4.25 14.6h15.5" stroke="#000" stroke-width="1.5" stroke-linecap="round" />
+  <path d="M2.75 17.15h18.5" stroke="#000" stroke-width="1.5" stroke-linecap="round" />
+</svg>

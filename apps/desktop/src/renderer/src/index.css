@@ -52,8 +52,8 @@
 }
 
 /*
- * Community colors. 50 is the page background and 700 is the icon.
- * Platform chrome and hovers stay on the neutral scale.
+ * Community colors. 700 is the icon.
+ * Page backgrounds and chrome stay on the neutral scale.
  */
 [data-community-color="neutral"] {
   --community-50: oklch(0.985 0 0);
@@ -148,7 +148,7 @@
 
 .community-page {
   color-scheme: light;
-  background: hsl(0 0% 95%);
+  background: #fff;
   color: var(--neutral-1000);
   --neutral-100: hsl(0 0% 98%);
   --neutral-200: hsl(0 0% 95%);
@@ -178,10 +178,6 @@
   --border: var(--neutral-400);
   --input: var(--neutral-400);
   --ring: var(--neutral-700);
-}
-
-.community-page[data-community-color] {
-  background: var(--community-50);
 }
 
 .community-page.home-backdrop {
@@ -489,7 +485,7 @@ body {
   }
 }
 
-/* Packed columns. The community color shows through the gaps. */
+/* Packed columns. */
 .gallery-frame {
   container: gallery / inline-size;
   width: 100%;
@@ -498,7 +494,7 @@ body {
 .gallery-board {
   columns: 2;
   column-gap: 0.75rem;
-  padding: 0.75rem;
+  padding-top: 0.75rem;
 }
 
 .gallery-board > * {

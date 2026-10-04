@@ -178,6 +178,8 @@ test("blocks keep text, pages, clips, and images", () => {
   assert.equal(text.ok && text.block.text, "Hello");
   const image = cleanBlock({ kind: "image", url: "malo-media://asset/123e4567-e89b-12d3-a456-426614174000.png", title: "Still" });
   assert.equal(image.ok && image.block.title, "Still");
+  const website = cleanBlock({ kind: "website", url: "https://www.metmuseum.org/art/collection/search/10481", title: "Wine cup" });
+  assert.equal(website.ok && website.block.title, "Wine cup");
   assert.equal(cleanBlock({ kind: "website", url: "javascript:alert(1)" }).ok, false);
   assert.equal(cleanBlock({ kind: "image", url: "file:///tmp/a.png" }).ok, false);
   assert.equal(cleanBlock({ kind: "clip" }).ok, true);

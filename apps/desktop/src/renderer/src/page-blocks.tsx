@@ -6,6 +6,7 @@ import {
   pageOrder,
   parseEntryKey,
   pinEntry,
+  placeFirst,
   unpinEntry,
   type Block,
   type BlockKind,
@@ -29,7 +30,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { malo } from "./api";
-import { LinkPreview } from "./link-preview";
+import { LinkPreview, linkPreviewUrl } from "./link-preview";
 import type { FeedItem, TabDropPreview } from "./types";
 
 const plainField =
@@ -172,6 +173,20 @@ export function PageBlocks({
     });
   }
 
+  function insertFirst(kind: BlockKind) {
+    return enqueue(async () => {
+      const saved = await malo().saveBlock({ communityId, kind, text: "", url: "", title: "" });
+      const list = [saved, ...listRef.current.filter((entry) => entry.id !== saved.id)];
+      publish(communityId, list);
+      const key = blockKey(saved.id);
+      const current = pageOrder({ blocks: list, items: pageItems, layout: layoutRef.current });
+      const visual = current.visual.includes(key) ? current.visual : [key, ...current.visual];
+      const next = placeFirst(visual, current.pinned, key);
+      remember({ pinned: next.pinned, order: next.order });
+      setFocusId(saved.id);
+    });
+  }
+
   function insert(kind: BlockKind, afterKey: string | null, text = "") {
     return enqueue(async () => {
       const afterBlock = afterKey ? parseEntryKey(afterKey) : null;
@@ -296,11 +311,11 @@ export function PageBlocks({
   const arranged = pageOrder({ blocks, items: pageItems, layout });
   const blockById = new Map(blocks.map((block) => [block.id, block]));
   const itemById = new Map(pageItems.map((item) => [item.id, item]));
-  const lastKey = arranged.visual.at(-1) ?? null;
   const pinFull = arranged.pinned.length >= PIN_LIMIT;
 
   return (
     <div className="flex flex-col gap-3">
+      <AddBlockButton onAdd={(kind) => void insertFirst(kind).catch(fail)} />
       {dropPreview ? <TabDropCard preview={dropPreview} /> : null}
       {arranged.visual.length === 0 ? (
         <button
@@ -332,6 +347,7 @@ export function PageBlocks({
                 key={key}
                 {...shared}
                 block={block}
+                liked={pageItems.some((item) => item.liked && item.url === block.url)}
                 onOpenUrl={onOpenUrl}
                 onCommit={(next) => save(next)}
                 onInsert={(text) => insert("text", key, text)}
@@ -356,7 +372,6 @@ export function PageBlocks({
           return null;
         })
       )}
-      <AddMenu onAdd={(kind) => void insert(kind, lastKey).catch(fail)} />
     </div>
   );
 }
@@ -371,6 +386,7 @@ function TabDropCard({ preview }: { preview: TabDropPreview }) {
 
 function BlockRow({
   block,
+  liked: likedAlready,
   entryKey,
   pinned,
   pinFull,
@@ -388,6 +404,7 @@ function BlockRow({
   onPick,
 }: {
   block: Block;
+  liked: boolean;
   onOpenUrl: (url: string) => void;
   onCommit: (block: Block) => Promise<Block>;
   onInsert: (text: string) => Promise<void>;
@@ -402,8 +419,12 @@ function BlockRow({
   const [menuBox, setMenuBox] = useState<{ top: number; left: number } | null>(null);
   const [broken, setBroken] = useState(false);
   const [editingLink, setEditingLink] = useState(!block.url);
+  const [liked, setLiked] = useState(likedAlready);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
+  const captured = block.kind === "website" && Boolean(block.url);
+
+  useEffect(() => setLiked(likedAlready), [likedAlready]);
 
   useEffect(() => {
     if (rowRef.current?.contains(document.activeElement)) return;
@@ -506,6 +527,7 @@ function BlockRow({
       onDragOver={onDragOver}
       onDragEnd={onDragEnd}
       onPin={onPin}
+      pinAside={captured}
       menu={
         <DropdownMenuGroup>
           <DropdownMenuItem
@@ -587,29 +609,32 @@ function BlockRow({
         {block.kind === "website" ? (
           <div className="flex flex-col gap-2 py-1">
             {editingLink || !block.url ? (
-              <Input
-                id={`block-field-${block.id}`}
-                value={url}
-                placeholder="https://"
-                aria-label="Link"
-                className={plainField}
-                onChange={(event) => setUrl(event.target.value)}
-                onBlur={() => {
-                  if (!url.trim() || url.trim() === block.url) {
-                    if (url.trim()) setEditingLink(false);
-                    commit();
-                    return;
-                  }
-                  void onCommit({ ...block, text, url, title })
-                    .then(() => setEditingLink(false))
-                    .catch(fail);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") event.currentTarget.blur();
-                }}
-              />
+              <div className="flex flex-col gap-2">
+                <Input
+                  id={`block-field-${block.id}`}
+                  value={url}
+                  placeholder="https://"
+                  aria-label="Link"
+                  className={plainField}
+                  onChange={(event) => setUrl(event.target.value)}
+                  onBlur={() => {
+                    if (!url.trim() || url.trim() === block.url) {
+                      if (url.trim()) setEditingLink(false);
+                      commit();
+                      return;
+                    }
+                    void onCommit({ ...block, text, url, title })
+                      .then(() => setEditingLink(false))
+                      .catch(fail);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") event.currentTarget.blur();
+                  }}
+                />
+                {linkPreviewUrl(url) ? <LinkPreview url={linkPreviewUrl(url)} onOpen={() => undefined} /> : null}
+              </div>
             ) : (
-              <LinkPreview id={`block-field-${block.id}`} url={block.url} onOpen={() => onOpenUrl(block.url)} />
+              <LinkPreview id={`block-field-${block.id}`} url={block.url} title={block.title} onOpen={() => onOpenUrl(block.url)} />
             )}
           </div>
         ) : null}
@@ -687,6 +712,19 @@ function BlockRow({
           </div>
         ) : null}
       </div>
+      {captured ? (
+        <CardActions
+          pinned={pinned}
+          pinFull={pinFull}
+          liked={liked}
+          onPin={onPin}
+          onLike={() =>
+            malo().feedback({ communityId: block.communityId, url: block.url, signal: "like" }).then(() => undefined)
+          }
+          onSkip={() => void onRemove().catch(fail)}
+          onLikedChange={setLiked}
+        />
+      ) : null}
     </EntryShell>
   );
 }
@@ -764,7 +802,7 @@ function EntryShell({
       data-entry-key={entryKey}
       className={cn("group flex", dragging && "opacity-40", over && "rounded-lg bg-neutral-200/70")}
     >
-      <div className="relative -ml-8 mr-1 w-7 shrink-0">
+      <div className="relative -ml-6 mr-1 w-7 shrink-0">
         {pinned && !pinAside ? (
           <Pin
             className="pointer-events-none absolute top-1.5 left-1/2 size-3.5 -translate-x-1/2 text-muted-foreground transition-opacity duration-100 ease-out group-hover:opacity-0 group-focus-within:opacity-0 group-has-data-[state=open]:opacity-0"
@@ -846,55 +884,85 @@ function ItemRow({
         <LinkPreview url={item.url} title={item.title} description={item.summary} onOpen={onOpen} />
         {when ? <p className="px-1 text-xs text-muted-foreground">{when}</p> : null}
       </div>
-      <div className="ml-1 -mr-8 w-7 shrink-0">
-        <div className="flex flex-col items-center gap-0.5 pt-0.5 opacity-0 transition-opacity duration-100 ease-out group-hover:opacity-100 group-focus-within:opacity-100">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={pinned ? "Unpin" : "Pin"}
-                aria-pressed={pinned}
-                disabled={!pinned && pinFull}
-                onClick={() => onPin(!pinned)}
-              >
-                {pinned ? <PinSolid className="size-4" /> : <Pin className="size-4" />}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="left">{pinned ? "Unpin" : pinFull ? "You can pin three things." : "Pin"}</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label="More like this"
-                aria-pressed={liked}
-                onClick={() => {
-                  if (liked) return;
-                  setLiked(true);
-                  void onLike().catch((error: unknown) => {
-                    setLiked(false);
-                    toast.error(error instanceof Error ? error.message : "Could not save that.");
-                  });
-                }}
-              >
-                {liked ? <HeartSolid className="size-4 text-rose-600" /> : <Heart className="size-4" />}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="left">More like this</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon-xs" aria-label="Skip" onClick={onSkip}>
-                <Xmark className="size-4" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="left">Skip</TooltipContent>
-          </Tooltip>
-        </div>
-      </div>
+      <CardActions
+        pinned={pinned}
+        pinFull={pinFull}
+        liked={liked}
+        onPin={onPin}
+        onLike={onLike}
+        onSkip={onSkip}
+        onLikedChange={setLiked}
+      />
     </EntryShell>
+  );
+}
+
+function CardActions({
+  pinned,
+  pinFull,
+  liked,
+  onPin,
+  onLike,
+  onSkip,
+  onLikedChange,
+}: {
+  pinned: boolean;
+  pinFull: boolean;
+  liked: boolean;
+  onPin: (on: boolean) => void;
+  onLike: () => Promise<void>;
+  onSkip: () => void;
+  onLikedChange: (liked: boolean) => void;
+}) {
+  return (
+    <div className="ml-1 -mr-6 w-7 shrink-0">
+      <div className="flex flex-col items-center gap-0.5 pt-0.5 opacity-0 transition-opacity duration-100 ease-out group-hover:opacity-100 group-focus-within:opacity-100">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={pinned ? "Unpin" : "Pin"}
+              aria-pressed={pinned}
+              disabled={!pinned && pinFull}
+              onClick={() => onPin(!pinned)}
+            >
+              {pinned ? <PinSolid className="size-4" /> : <Pin className="size-4" />}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="left">{pinned ? "Unpin" : pinFull ? "You can pin three things." : "Pin"}</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="More like this"
+              aria-pressed={liked}
+              onClick={() => {
+                if (liked) return;
+                onLikedChange(true);
+                void onLike().catch((error: unknown) => {
+                  onLikedChange(false);
+                  toast.error(error instanceof Error ? error.message : "Could not save that.");
+                });
+              }}
+            >
+              {liked ? <HeartSolid className="size-4 text-rose-600" /> : <Heart className="size-4" />}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="left">More like this</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-xs" aria-label="Skip" onClick={onSkip}>
+              <Xmark className="size-4" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="left">Skip</TooltipContent>
+        </Tooltip>
+      </div>
+    </div>
   );
 }
 
@@ -916,7 +984,7 @@ function DragGrip({ className }: { className?: string }) {
   );
 }
 
-function AddMenu({ onAdd }: { onAdd: (kind: BlockKind) => void }) {
+export function AddBlockButton({ onAdd }: { onAdd: (kind: BlockKind) => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>

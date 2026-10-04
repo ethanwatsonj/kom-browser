@@ -41,7 +41,7 @@ export {
 } from "./parse-structured.ts";
 export { createAnthropic, createGoogle, createOpenAI, defaultRates } from "./providers.ts";
 export { applyCommunityProfile, communityProfile, plainProfile } from "./profile.ts";
-export { previewFromHtml, readPagePreview } from "./page-preview.ts";
+export { previewFromDocument, previewFromHtml, readPagePreview } from "./page-preview.ts";
 export type { PagePreview } from "./page-preview.ts";
 export { modelWebSearch, parseSearchHits } from "./web-search.ts";
 export type { WebSearchResult } from "./web-search.ts";

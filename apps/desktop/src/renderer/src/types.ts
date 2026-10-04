@@ -30,8 +30,10 @@ export type Settings = {
 export type TabState = {
   id: string;
   communityId: string | null;
+  sourceCommunityId: string | null;
   title: string;
   url: string;
+  favicon: string;
   private: boolean;
   loading: boolean;
   active: boolean;

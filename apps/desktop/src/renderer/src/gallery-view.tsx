@@ -1,13 +1,28 @@
-import { pageOrder, parseEntryKey, type Block, type Community, type PageLayout, type PagePreview } from "@malo/core";
+import {
+  blockKey,
+  pageOrder,
+  parseEntryKey,
+  placeFirst,
+  type Block,
+  type BlockKind,
+  type Community,
+  type PageLayout,
+  type PagePreview,
+} from "@malo/core";
 import { Globe, Heart, HeartSolid, Xmark } from "iconoir-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { malo } from "./api";
+import { LinkPreview, linkPreviewUrl } from "./link-preview";
+import { AddBlockButton } from "./page-blocks";
 import type { FeedItem, TabDropPreview } from "./types";
 
 type Tile =
-  | { id: string; kind: "image"; src: string; label: string; community: string }
+  | { id: string; kind: "image"; src: string; label: string; community: string; communityId: string }
   | {
       id: string;
       kind: "link";
@@ -16,10 +31,11 @@ type Tile =
       image: string;
       item: FeedItem | null;
       community: string;
+      communityId: string;
       meta: string;
       date: string;
     }
-  | { id: string; kind: "note"; text: string; url: string; source: string; site: string };
+  | { id: string; kind: "note"; text: string; url: string; source: string; site: string; communityId: string };
 
 type LoadedPage = { id: string; blocks: Block[]; layout: PageLayout | null };
 
@@ -31,6 +47,7 @@ export function GalleryView({
   showCommunity,
   onOpenItem,
   onOpenUrl,
+  onOpenCommunity,
   onLike,
   onSkip,
   dropPreview = null,
@@ -44,6 +61,7 @@ export function GalleryView({
   showCommunity: boolean;
   onOpenItem: (item: FeedItem) => void;
   onOpenUrl: (url: string) => void;
+  onOpenCommunity: (communityId: string) => void;
   onLike: (item: FeedItem) => Promise<void>;
   onSkip: (item: FeedItem) => void;
   dropPreview?: TabDropPreview | null;
@@ -51,17 +69,23 @@ export function GalleryView({
   onLoaded?: () => void;
 }) {
   const [pages, setPages] = useState<LoadedPage[] | null>(null);
+  const [draft, setDraft] = useState<BlockKind | null>(null);
   const scopeKey = (communityId ? [communityId] : communities.map((community) => community.id)).join("\n");
   const loadedScope = useRef<string | null>(null);
+  const loadGen = useRef(0);
   const onLoadedRef = useRef(onLoaded);
   onLoadedRef.current = onLoaded;
 
   useEffect(() => {
     let cancelled = false;
+    const gen = ++loadGen.current;
     const ids = scopeKey ? scopeKey.split("\n") : [];
     const scopeChanged = loadedScope.current !== scopeKey;
     loadedScope.current = scopeKey;
-    if (scopeChanged) setPages(null);
+    if (scopeChanged) {
+      setPages(null);
+      setDraft(null);
+    }
     if (ids.length === 0) {
       setPages([]);
       if (epoch > 0) onLoadedRef.current?.();
@@ -74,12 +98,11 @@ export function GalleryView({
       }),
     )
       .then((next) => {
-        if (cancelled) return;
+        if (cancelled || gen !== loadGen.current) return;
         setPages(next);
-        if (epoch > 0) onLoadedRef.current?.();
       })
       .catch((error: unknown) => {
-        if (cancelled) return;
+        if (cancelled || gen !== loadGen.current) return;
         toast.error(error instanceof Error ? error.message : "Could not open the gallery.");
         setPages([]);
         if (epoch > 0) onLoadedRef.current?.();
@@ -102,43 +125,274 @@ export function GalleryView({
       const communityItems = pageItems.filter((item) => item.communityId === entry.id);
       for (const item of communityItems) seen.add(item.id);
       const name = showCommunity ? communities.find((community) => community.id === entry.id)?.name ?? "" : "";
-      next.push(...tilesFromPage(entry.blocks, communityItems, entry.layout, name));
+      const id = showCommunity ? entry.id : "";
+      next.push(...tilesFromPage(entry.blocks, communityItems, entry.layout, name, id));
     }
     for (const item of pageItems) {
-      if (!seen.has(item.id)) next.push(tileFromItem(item, showCommunity ? item.communityName : ""));
+      if (!seen.has(item.id)) next.push(tileFromItem(item, showCommunity ? item.communityName : "", showCommunity ? item.communityId : ""));
     }
     return next;
   }, [communities, itemsReady, pageItems, pages, showCommunity]);
 
-  const ready = itemsReady && pages !== null;
-  if (!ready) {
+  const media = useGalleryMedia(tiles, scopeKey, itemsReady && pages !== null);
+  const shown = useRef<{ scope: string; key: string; tiles: Tile[]; media: MediaPlan } | null>(null);
+  const tileKey = mediaKeyOf(tiles);
+  if (shown.current && shown.current.scope !== scopeKey) shown.current = null;
+  if (
+    media?.scope === scopeKey &&
+    media.key === tileKey &&
+    (shown.current?.key !== tileKey || shown.current.tiles !== tiles || shown.current.media !== media)
+  ) {
+    shown.current = { scope: scopeKey, key: tileKey, tiles, media };
+  }
+  const view = shown.current?.scope === scopeKey ? shown.current : null;
+
+  useEffect(() => {
+    if (epoch <= 0 || !view || view.key !== tileKey) return;
+    onLoadedRef.current?.();
+  }, [epoch, tileKey, view]);
+
+  async function commitDraft(fields: { text: string; url: string; title: string }) {
+    if (!communityId || !draft) return;
+    if (!itemsReady) throw new Error("The page is still opening.");
+    const saved = await malo().saveBlock({
+      communityId,
+      kind: draft,
+      text: fields.text,
+      url: fields.url,
+      title: fields.title,
+    });
+    const [blocks, layout] = await Promise.all([malo().blocks(communityId), malo().layout(communityId)]);
+    const current = pageOrder({ blocks, items: pageItems, layout });
+    const key = blockKey(saved.id);
+    const visual = current.visual.includes(key) ? current.visual : [key, ...current.visual];
+    const next = placeFirst(visual, current.pinned, key);
+    const savedLayout = await malo().saveLayout({ communityId, pinned: next.pinned, order: next.order });
+    loadGen.current += 1;
+    setDraft(null);
+    setPages((currentPages) => {
+      const base = currentPages?.some((page) => page.id === communityId)
+        ? currentPages
+        : [{ id: communityId, blocks, layout: savedLayout }];
+      return base.map((page) => (page.id === communityId ? { id: communityId, blocks, layout: savedLayout } : page));
+    });
+  }
+
+  const addBar = communityId ? (
+    <div className="flex flex-col gap-3 pb-2">
+      <div className="-ml-1.5 w-fit">
+        <AddBlockButton onAdd={setDraft} />
+      </div>
+      {draft ? (
+        <BlockDraft
+          key={draft}
+          kind={draft}
+          onCancel={() => setDraft(null)}
+          onCommit={commitDraft}
+        />
+      ) : null}
+    </div>
+  ) : null;
+
+  if (!view) {
     return (
-      <div className="gallery-frame" aria-hidden>
-        <div className="gallery-board">
-          {dropPreview ? <DropTile preview={dropPreview} /> : null}
-          {Array.from({ length: 6 }, (_, index) => (
-            <div key={index} className={cn(shell, "aspect-[4/3] animate-pulse bg-neutral-200 motion-reduce:animate-none")} />
-          ))}
+      <div>
+        {addBar}
+        <div className="gallery-frame" aria-hidden>
+          <div className="gallery-board">
+            {dropPreview ? <DropTile preview={dropPreview} /> : null}
+            {Array.from({ length: 6 }, (_, index) => (
+              <div key={index} className={cn(shell, "aspect-[4/3] animate-pulse bg-neutral-200 motion-reduce:animate-none")} />
+            ))}
+          </div>
         </div>
       </div>
     );
   }
-  if (tiles.length === 0 && !dropPreview) {
+  if (view.tiles.length === 0 && !dropPreview && !draft) {
     return (
-      <div className="flex min-h-[70vh] items-center justify-center px-8 text-sm text-muted-foreground">
-        Nothing here yet.
+      <div>
+        {addBar}
+        <div className="flex min-h-[70vh] items-center justify-center text-sm text-muted-foreground">Nothing here yet.</div>
       </div>
     );
   }
 
   return (
-    <div className="gallery-frame">
-      <section className="gallery-board" aria-label="Gallery">
-        {dropPreview ? <DropTile preview={dropPreview} /> : null}
-        {tiles.map((tile) => (
-          <GalleryTile key={tile.id} tile={tile} onOpenItem={onOpenItem} onOpenUrl={onOpenUrl} onLike={onLike} onSkip={onSkip} />
-        ))}
-      </section>
+    <div>
+      {addBar}
+      <div className="gallery-frame">
+        <section className="gallery-board" aria-label="Gallery">
+          {dropPreview ? <DropTile preview={dropPreview} /> : null}
+          {view.tiles.map((tile) => (
+            <GalleryTile
+              key={tile.id}
+              tile={tile}
+              frame={mediaFrame(view.media, tile)}
+              onOpenItem={onOpenItem}
+              onOpenUrl={onOpenUrl}
+              onOpenCommunity={onOpenCommunity}
+              onLike={onLike}
+              onSkip={onSkip}
+            />
+          ))}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function BlockDraft({
+  kind,
+  onCommit,
+  onCancel,
+}: {
+  kind: BlockKind;
+  onCommit: (fields: { text: string; url: string; title: string }) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [text, setText] = useState("");
+  const [url, setUrl] = useState("");
+  const [title, setTitle] = useState("");
+  const sent = useRef(false);
+  const cancelled = useRef(false);
+  const picking = useRef(false);
+  const link = linkPreviewUrl(url);
+
+  function cancel() {
+    cancelled.current = true;
+    onCancel();
+  }
+
+  async function finish(fields: { text: string; url: string; title: string }) {
+    if (cancelled.current || sent.current || picking.current) return;
+    const next = { text: fields.text.trim(), url: fields.url.trim(), title: fields.title.trim() };
+    if (!next.text && !next.url && !next.title) {
+      onCancel();
+      return;
+    }
+    if ((kind === "website" || kind === "image") && !next.url) return;
+    if (kind === "website" && !linkPreviewUrl(next.url)) {
+      toast.error("That link is not a page Kom can keep.");
+      return;
+    }
+    sent.current = true;
+    try {
+      await onCommit(next);
+    } catch (error) {
+      sent.current = false;
+      toast.error(error instanceof Error ? error.message : "Could not add that block.");
+    }
+  }
+
+  function leave(event: FocusEvent<HTMLDivElement>) {
+    const next = event.relatedTarget;
+    if (next instanceof Node && event.currentTarget.contains(next)) return;
+    void finish({ text, url, title });
+  }
+
+  return (
+    <div className={cn(shell, "max-w-3xl p-3")} onBlur={leave}>
+      {kind === "text" ? (
+        <Textarea
+          autoFocus
+          rows={3}
+          placeholder="Write"
+          aria-label="Text"
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") cancel();
+          }}
+        />
+      ) : null}
+      {kind === "website" ? (
+        <div className="flex flex-col gap-3">
+          <Input
+            autoFocus
+            placeholder="https://"
+            aria-label="Link"
+            value={url}
+            onChange={(event) => setUrl(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") event.currentTarget.blur();
+              if (event.key === "Escape") cancel();
+            }}
+          />
+          {link ? <LinkPreview url={link} onOpen={() => undefined} /> : null}
+        </div>
+      ) : null}
+      {kind === "clip" ? (
+        <div className="flex flex-col gap-2">
+          <Textarea
+            autoFocus
+            rows={2}
+            placeholder="The passage you want to keep"
+            aria-label="Piece of the page"
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") cancel();
+            }}
+          />
+          <Input
+            placeholder="Page it came from"
+            aria-label="Source page"
+            value={url}
+            onChange={(event) => setUrl(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") event.currentTarget.blur();
+              if (event.key === "Escape") cancel();
+            }}
+          />
+        </div>
+      ) : null}
+      {kind === "image" ? (
+        <div className="flex flex-col gap-2">
+          <Input
+            autoFocus
+            placeholder="Image URL"
+            aria-label="Image URL"
+            value={url}
+            onChange={(event) => setUrl(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") event.currentTarget.blur();
+              if (event.key === "Escape") cancel();
+            }}
+          />
+          <Input
+            placeholder="Description"
+            aria-label="Image description"
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") cancel();
+            }}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            className="self-start"
+            onMouseDown={() => {
+              picking.current = true;
+            }}
+            onClick={() => {
+              void malo()
+                .pickImage()
+                .then((picked) => {
+                  picking.current = false;
+                  if (picked) return finish({ text: "", url: picked, title });
+                })
+                .catch((error: unknown) => {
+                  picking.current = false;
+                  toast.error(error instanceof Error ? error.message : "Could not add that image.");
+                });
+            }}
+          >
+            Choose a file
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -151,9 +405,9 @@ function DropTile({ preview }: { preview: TabDropPreview }) {
   return (
     <div inert className={cn(shell, "pointer-events-none ring-2 ring-foreground/30")} aria-hidden>
       {loaded === null ? (
-        <div className="aspect-[4/3] animate-pulse bg-neutral-200 motion-reduce:animate-none" />
+        <PhotoSlot ratio={DEFAULT_RATIO} pulse />
       ) : image ? (
-        <img src={image} alt="" draggable={false} referrerPolicy="no-referrer" className="aspect-[4/3] w-full object-cover" />
+        <FadePhoto src={image} alt="" ratio={DEFAULT_RATIO} />
       ) : null}
       {loaded !== null ? <ImageCaption site={site} icon={loaded.icon} title={label} /> : null}
     </div>
@@ -162,26 +416,45 @@ function DropTile({ preview }: { preview: TabDropPreview }) {
 
 function GalleryTile({
   tile,
+  frame,
   onOpenItem,
   onOpenUrl,
+  onOpenCommunity,
   onLike,
   onSkip,
 }: {
   tile: Tile;
+  frame: Frame;
   onOpenItem: (item: FeedItem) => void;
   onOpenUrl: (url: string) => void;
+  onOpenCommunity: (communityId: string) => void;
   onLike: (item: FeedItem) => Promise<void>;
   onSkip: (item: FeedItem) => void;
 }) {
-  if (tile.kind === "image") return <ImageTile src={tile.src} label={tile.label} community={tile.community} />;
+  const frameRef = useRef(frame);
+  const stable = frameRef.current;
+  const openCommunity = tile.communityId ? () => onOpenCommunity(tile.communityId) : undefined;
+  if (tile.kind === "image") {
+    return <ImageTile src={tile.src} label={tile.label} community={tile.community} frame={stable} onOpenCommunity={openCommunity} />;
+  }
   if (tile.kind === "note") {
-    return <NoteTile text={tile.text} source={tile.source} site={tile.site} onOpen={tile.url ? () => onOpenUrl(tile.url) : undefined} />;
+    return (
+      <NoteTile
+        text={tile.text}
+        source={tile.source}
+        site={tile.site}
+        onOpen={tile.url ? () => onOpenUrl(tile.url) : undefined}
+        onOpenCommunity={openCommunity}
+      />
+    );
   }
   const item = tile.item;
   return (
     <LinkTile
       tile={tile}
+      frame={stable}
       onOpen={() => (item ? onOpenItem(item) : onOpenUrl(tile.url))}
+      onOpenCommunity={openCommunity}
       onLike={item ? () => onLike(item) : undefined}
       onSkip={item ? () => onSkip(item) : undefined}
       liked={item?.liked ?? false}
@@ -189,73 +462,130 @@ function GalleryTile({
   );
 }
 
-function ImageTile({ src, label, community }: { src: string; label: string; community: string }) {
+function ImageTile({
+  src,
+  label,
+  community,
+  frame,
+  onOpenCommunity,
+}: {
+  src: string;
+  label: string;
+  community: string;
+  frame: Frame;
+  onOpenCommunity?: () => void;
+}) {
   const [broken, setBroken] = useState(false);
+  const ratio = frame.kind === "ratio" ? frame.ratio : DEFAULT_RATIO;
   return (
     <figure className={shell}>
       {broken ? (
-        <NoteBody text={label || "Image"} source={community} />
+        <NoteBody text={label || "Image"} source={community} onOpenCommunity={onOpenCommunity} />
       ) : (
-        <img
-          src={src}
-          alt={label || "Image"}
-          draggable={false}
-          referrerPolicy="no-referrer"
-          className="block h-auto w-full"
-          onError={() => setBroken(true)}
-        />
+        <FadePhoto src={src} alt={label || "Image"} ratio={ratio} onError={() => setBroken(true)} />
       )}
-      {!broken ? <ImageCaption community={community} title={label} /> : null}
+      {!broken ? <ImageCaption community={community} title={label} onOpenCommunity={onOpenCommunity} /> : null}
     </figure>
   );
 }
 
-function NoteTile({ text, source, site = "", onOpen }: { text: string; source: string; site?: string; onOpen?: () => void }) {
-  if (!onOpen) {
-    return (
-      <div className={shell}>
-        <NoteBody text={text} source={source} site={site} />
-      </div>
-    );
-  }
-  const label = text || site || source;
+function NoteTile({
+  text,
+  source,
+  site = "",
+  onOpen,
+  onOpenCommunity,
+}: {
+  text: string;
+  source: string;
+  site?: string;
+  onOpen?: () => void;
+  onOpenCommunity?: () => void;
+}) {
   return (
-    <button type="button" className={cn(shell, "cursor-pointer text-left")} aria-label={label ? `Open ${label}` : "Open"} onClick={onOpen}>
-      <NoteBody text={text} source={source} site={site} />
-    </button>
+    <div className={shell}>
+      <NoteBody text={text} source={source} site={site} onOpen={onOpen} onOpenCommunity={onOpenCommunity} />
+    </div>
   );
 }
 
-function NoteBody({ text, source, site = "" }: { text: string; source: string; site?: string }) {
+function NoteBody({
+  text,
+  source,
+  site = "",
+  onOpen,
+  onOpenCommunity,
+}: {
+  text: string;
+  source: string;
+  site?: string;
+  onOpen?: () => void;
+  onOpenCommunity?: () => void;
+}) {
   const short = text.length > 0 && text.length < 90;
+  const label = text || site || source;
+  const copy = text ? (
+    <p className={cn("text-pretty whitespace-pre-wrap", short ? "font-heading text-xl leading-tight tracking-tight" : "text-sm leading-relaxed")}>
+      {text}
+    </p>
+  ) : null;
   return (
     <div className="p-4">
-      {text ? (
-        <p className={cn("text-pretty whitespace-pre-wrap", short ? "font-heading text-xl leading-tight tracking-tight" : "text-sm leading-relaxed")}>
-          {text}
-        </p>
-      ) : null}
+      {copy && onOpen ? (
+        <button type="button" className="block w-full cursor-pointer text-left" aria-label={label ? `Open ${label}` : "Open"} onClick={onOpen}>
+          {copy}
+        </button>
+      ) : (
+        copy
+      )}
       {source || site ? (
         <p className={cn("text-xs text-muted-foreground", text && "mt-3")}>
-          {source}
+          <CommunityName name={source} onOpen={onOpenCommunity} />
           {source && site ? " · " : null}
-          {site ? <span className="underline-offset-2 hover:underline">{site}</span> : null}
+          {site && onOpen ? (
+            <button type="button" className="cursor-pointer underline-offset-2 hover:underline" onClick={onOpen}>
+              {site}
+            </button>
+          ) : site ? (
+            <span className="underline-offset-2 hover:underline">{site}</span>
+          ) : null}
         </p>
       ) : null}
     </div>
   );
 }
 
+function CommunityName({ name, onOpen }: { name: string; onOpen?: () => void }) {
+  if (!name) return null;
+  if (!onOpen) return name;
+  return (
+    <button
+      type="button"
+      className="cursor-pointer text-left underline-offset-2 hover:text-foreground hover:underline"
+      onClick={(event) => {
+        event.stopPropagation();
+        onOpen();
+      }}
+    >
+      {name}
+    </button>
+  );
+}
+
 function LinkTile({
   tile,
+  frame,
   liked,
   onOpen,
+  onOpenCommunity,
   onLike,
   onSkip,
 }: {
   tile: Extract<Tile, { kind: "link" }>;
+  frame: Frame;
   liked: boolean;
   onOpen: () => void;
+  onOpenCommunity?: () => void;
   onLike?: () => Promise<void>;
   onSkip?: () => void;
 }) {
@@ -268,27 +598,33 @@ function LinkTile({
   const image = imageOk ? tile.image || preview?.image || "" : "";
   const site = preview?.site || host(tile.url);
   const label = distinct(preview?.title || tile.title, site);
-  const loading = !tile.image && preview === null;
+  const waiting = frame.kind === "pending" && !tile.image && preview === null;
+  const ratio = frame.kind === "ratio" ? frame.ratio : DEFAULT_RATIO;
+  const showPhoto = imageOk && (frame.kind === "ratio" || waiting || Boolean(image));
 
   return (
     <div className={cn(shell, "group")}>
-      <button type="button" className="block w-full cursor-pointer text-left" aria-label={`Open ${label || site}`} onClick={onOpen}>
-        {loading ? (
-          <span className="block aspect-[4/3] w-full animate-pulse bg-neutral-200 motion-reduce:animate-none" />
-        ) : image ? (
-          <img
-            src={image}
-            alt=""
-            draggable={false}
-            referrerPolicy="no-referrer"
-            className="block h-auto w-full"
-            onError={() => setImageOk(false)}
-          />
-        ) : null}
-        {loading ? null : (
-          <ImageCaption community={tile.community} site={site} icon={preview?.icon ?? ""} date={tile.date} title={label} detail={tile.meta} />
-        )}
-      </button>
+      {showPhoto ? (
+        <button type="button" className="block w-full cursor-pointer text-left" aria-label={`Open ${label || site}`} onClick={onOpen}>
+          {image ? (
+            <FadePhoto src={image} alt="" ratio={ratio} onError={() => setImageOk(false)} />
+          ) : (
+            <PhotoSlot ratio={ratio} pulse />
+          )}
+        </button>
+      ) : null}
+      <ImageCaption
+        community={tile.community}
+        site={site}
+        icon={preview?.icon ?? ""}
+        date={tile.date}
+        title={label}
+        detail={tile.meta}
+        pending={waiting}
+        onOpen={onOpen}
+        onOpenCommunity={onOpenCommunity}
+        openLabel={showPhoto ? undefined : `Open ${label || site}`}
+      />
       {onLike && onSkip ? (
         <div className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
           <div className="pointer-events-auto absolute top-2 right-2 flex gap-1">
@@ -328,6 +664,10 @@ function ImageCaption({
   date = "",
   title,
   detail = "",
+  pending = false,
+  onOpen,
+  onOpenCommunity,
+  openLabel,
 }: {
   community?: string;
   site?: string;
@@ -335,17 +675,26 @@ function ImageCaption({
   date?: string;
   title: string;
   detail?: string;
+  pending?: boolean;
+  onOpen?: () => void;
+  onOpenCommunity?: () => void;
+  openLabel?: string;
 }) {
   const when = date ? shortDate(date) : "";
   const [iconOk, setIconOk] = useState(true);
   useEffect(() => setIconOk(true), [icon]);
-  if (!community && !site && !when && !title && !detail) return null;
-  return (
-    <span className="block px-3 py-2.5">
-      {community ? <span className="mb-1 block truncate text-xs text-muted-foreground">{community}</span> : null}
-      {title || when ? (
+  if (!community && !site && !when && !title && !detail && !pending) return null;
+  const body = (
+    <>
+      {title || when || pending ? (
         <span className="flex items-start gap-2">
-          {title ? <span className="line-clamp-2 min-w-0 flex-1 text-sm font-medium">{title}</span> : <span className="min-w-0 flex-1" />}
+          {title ? (
+            <span className="line-clamp-2 min-w-0 flex-1 text-sm font-medium">{title}</span>
+          ) : pending ? (
+            <span className="min-h-10 min-w-0 flex-1" />
+          ) : (
+            <span className="min-w-0 flex-1" />
+          )}
           {when ? <time className="shrink-0 pt-0.5 text-xs text-muted-foreground">{when}</time> : null}
         </span>
       ) : null}
@@ -366,6 +715,33 @@ function ImageCaption({
         </span>
       ) : null}
       {detail ? <span className="mt-0.5 block truncate text-xs text-muted-foreground">{detail}</span> : null}
+    </>
+  );
+  return (
+    <span className="block px-3 py-2.5">
+      {community ? (
+        onOpenCommunity ? (
+          <button
+            type="button"
+            className="mb-1 block w-fit max-w-full cursor-pointer truncate text-left text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpenCommunity();
+            }}
+          >
+            {community}
+          </button>
+        ) : (
+          <span className="mb-1 block truncate text-xs text-muted-foreground">{community}</span>
+        )
+      ) : null}
+      {onOpen ? (
+        <button type="button" className="block w-full cursor-pointer text-left" aria-label={openLabel} onClick={onOpen}>
+          {body}
+        </button>
+      ) : (
+        body
+      )}
     </span>
   );
 }
@@ -400,29 +776,23 @@ function TileButton({
 }
 
 function usePagePreview(url: string): PagePreview | null {
-  const [preview, setPreview] = useState<PagePreview | null>(null);
+  const [preview, setPreview] = useState<PagePreview | null>(() => {
+    if (!url) return EMPTY_PREVIEW;
+    return previewResolved.get(url) ?? null;
+  });
 
   useEffect(() => {
     if (!url) return;
     let cancelled = false;
-    setPreview(null);
-    try {
-      const previewPage = malo().previewPage;
-      if (typeof previewPage !== "function") {
-        setPreview(EMPTY_PREVIEW);
-        return;
-      }
-      void previewPage(url).then(
-        (next) => {
-          if (!cancelled) setPreview(next);
-        },
-        () => {
-          if (!cancelled) setPreview(EMPTY_PREVIEW);
-        },
-      );
-    } catch {
-      if (!cancelled) setPreview(EMPTY_PREVIEW);
+    const known = previewResolved.get(url);
+    if (known) {
+      setPreview(known);
+      return;
     }
+    setPreview(null);
+    void loadPreview(url).then((next) => {
+      if (!cancelled) setPreview(next);
+    });
     return () => {
       cancelled = true;
     };
@@ -431,7 +801,46 @@ function usePagePreview(url: string): PagePreview | null {
   return url ? preview : EMPTY_PREVIEW;
 }
 
-function tilesFromPage(blocks: Block[], items: FeedItem[], layout: PageLayout | null, communityName: string): Tile[] {
+function FadePhoto({ src, alt, ratio, onError }: { src: string; alt: string; ratio: number; onError?: () => void }) {
+  const [visible, setVisible] = useState(false);
+  const ref = useRef<HTMLImageElement>(null);
+
+  useLayoutEffect(() => {
+    const img = ref.current;
+    if (img?.complete && img.naturalWidth > 0) setVisible(true);
+  }, [src]);
+
+  return (
+    <PhotoSlot ratio={ratio}>
+      <img
+        ref={ref}
+        src={src}
+        alt={alt}
+        draggable={false}
+        referrerPolicy="no-referrer"
+        className={cn(
+          "absolute inset-0 size-full object-cover transition-opacity duration-200 ease-out motion-reduce:transition-none",
+          visible ? "opacity-100" : "opacity-0",
+        )}
+        onLoad={() => setVisible(true)}
+        onError={onError}
+      />
+    </PhotoSlot>
+  );
+}
+
+function PhotoSlot({ ratio, pulse = false, children }: { ratio: number; pulse?: boolean; children?: ReactNode }) {
+  return (
+    <div
+      className={cn("relative w-full overflow-hidden bg-neutral-200", pulse && "animate-pulse motion-reduce:animate-none")}
+      style={{ aspectRatio: ratio }}
+    >
+      {children}
+    </div>
+  );
+}
+
+function tilesFromPage(blocks: Block[], items: FeedItem[], layout: PageLayout | null, communityName: string, communityId: string): Tile[] {
   const arranged = pageOrder({ blocks, items, layout });
   const blockById = new Map(blocks.map((block) => [block.id, block]));
   const itemById = new Map(items.map((item) => [item.id, item]));
@@ -441,38 +850,38 @@ function tilesFromPage(blocks: Block[], items: FeedItem[], layout: PageLayout | 
     if (!parsed) continue;
     if (parsed.kind === "block") {
       const block = blockById.get(parsed.id);
-      const tile = block ? tileFromBlock(block, communityName) : null;
+      const tile = block ? tileFromBlock(block, communityName, communityId) : null;
       if (tile) tiles.push(tile);
       continue;
     }
     const item = itemById.get(parsed.id);
-    if (item) tiles.push(tileFromItem(item, communityName));
+    if (item) tiles.push(tileFromItem(item, communityName, communityId));
   }
   return tiles;
 }
 
-function tileFromBlock(block: Block, communityName: string): Tile | null {
+function tileFromBlock(block: Block, communityName: string, communityId: string): Tile | null {
   if (block.kind === "image") {
     if (!block.url) return null;
-    return { id: `block:${block.id}`, kind: "image", src: block.url, label: block.title.trim(), community: communityName };
+    return { id: `block:${block.id}`, kind: "image", src: block.url, label: block.title.trim(), community: communityName, communityId };
   }
   if (block.kind === "website") {
     if (!block.url) return null;
-    return linkTile(`block:${block.id}`, block.url, block.title, null, communityName);
+    return linkTile(`block:${block.id}`, block.url, block.title, null, communityName, communityId);
   }
   if (block.kind === "clip") {
     const text = block.text.trim();
-    if (!text && block.url) return linkTile(`block:${block.id}`, block.url, block.title, null, communityName);
+    if (!text && block.url) return linkTile(`block:${block.id}`, block.url, block.title, null, communityName, communityId);
     if (!text) return null;
-    return { id: `block:${block.id}`, kind: "note", text, url: block.url, source: communityName, site: block.url ? host(block.url) : "" };
+    return { id: `block:${block.id}`, kind: "note", text, url: block.url, source: communityName, site: block.url ? host(block.url) : "", communityId };
   }
   const text = block.text.trim();
   if (!text) return null;
-  return { id: `block:${block.id}`, kind: "note", text, url: "", source: communityName, site: "" };
+  return { id: `block:${block.id}`, kind: "note", text, url: "", source: communityName, site: "", communityId };
 }
 
-function tileFromItem(item: FeedItem, communityName: string): Tile {
-  return linkTile(`item:${item.id}`, item.url, item.title, item, communityName);
+function tileFromItem(item: FeedItem, communityName: string, communityId: string): Tile {
+  return linkTile(`item:${item.id}`, item.url, item.title, item, communityName, communityId);
 }
 
 function linkTile(
@@ -481,6 +890,7 @@ function linkTile(
   title: string,
   item: FeedItem | null,
   communityName: string,
+  communityId: string,
 ): Extract<Tile, { kind: "link" }> {
   const meta = item ? [item.venue, item.price].filter(Boolean).join(" · ") : "";
   return {
@@ -491,12 +901,200 @@ function linkTile(
     image: isDirectImage(url) ? url : "",
     item,
     community: communityName,
+    communityId,
     meta,
     date: item ? item.eventDate || item.foundAt : "",
   };
 }
 
-const EMPTY_PREVIEW: PagePreview = { title: "", description: "", image: "", video: "", icon: "", site: "" };
+const EMPTY_PREVIEW: PagePreview = {
+  title: "",
+  description: "",
+  image: "",
+  imageWidth: 0,
+  imageHeight: 0,
+  video: "",
+  icon: "",
+  site: "",
+};
+
+const DEFAULT_RATIO = 4 / 3;
+const MEDIA_WAIT_MS = 1000;
+const ratioCache = new Map<string, number>();
+const ratioLoads = new Map<string, Promise<number>>();
+const previewLoads = new Map<string, Promise<PagePreview>>();
+const previewResolved = new Map<string, PagePreview>();
+
+type Frame = { kind: "ratio"; ratio: number } | { kind: "pending" } | { kind: "none" };
+
+type MediaPlan = { scope: string; key: string; frames: Map<string, Frame> };
+
+function useGalleryMedia(tiles: Tile[], scopeKey: string, active: boolean): MediaPlan | null {
+  const key = mediaKeyOf(tiles);
+  const [plan, setPlan] = useState<MediaPlan | null>(null);
+
+  useEffect(() => {
+    if (!active) return;
+    let cancelled = false;
+    const measured = new Map<string, number>();
+    let timer = 0;
+    const cap = new Promise<void>((resolve) => {
+      timer = window.setTimeout(resolve, MEDIA_WAIT_MS);
+    });
+    const jobs = tiles.map((tile) => measureTile(tile, measured));
+    void Promise.race([Promise.all(jobs).then(() => undefined), cap]).then(() => {
+      window.clearTimeout(timer);
+      if (cancelled) return;
+      const frames = framesFor(tiles, measured, true);
+      if (!frames) return;
+      setPlan({ scope: scopeKey, key, frames });
+    });
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [active, key, scopeKey, tiles]);
+
+  if (!active) return null;
+  if (plan?.scope === scopeKey && plan.key === key) return plan;
+  const cached = framesFor(tiles, new Map(), false);
+  if (cached) return { scope: scopeKey, key, frames: cached };
+  return null;
+}
+
+function mediaFrame(plan: MediaPlan, tile: Tile): Frame {
+  const frame = plan.frames.get(tile.id);
+  if (frame) return frame;
+  if (tile.kind === "note") return { kind: "none" };
+  return { kind: "pending" };
+}
+
+function mediaKeyOf(tiles: Tile[]): string {
+  return tiles
+    .map((tile) => {
+      if (tile.kind === "image") return `${tile.id}\t${tile.src}`;
+      if (tile.kind === "link") return `${tile.id}\t${tile.url}\t${tile.image}`;
+      return tile.id;
+    })
+    .join("\n");
+}
+
+function framesFor(tiles: Tile[], measured: Map<string, number>, allowPending: boolean): Map<string, Frame> | null {
+  const frames = new Map<string, Frame>();
+  for (const tile of tiles) {
+    if (tile.kind === "note") continue;
+    const direct = tile.kind === "image" ? tile.src : tile.image;
+    if (tile.kind === "image" || direct) {
+      const ratio = measured.get(tile.id) ?? (direct ? ratioCache.get(direct) : undefined);
+      if (!ratio) {
+        if (!allowPending) return null;
+        frames.set(tile.id, { kind: "ratio", ratio: DEFAULT_RATIO });
+        continue;
+      }
+      frames.set(tile.id, { kind: "ratio", ratio });
+      continue;
+    }
+    const preview = previewResolved.get(tile.url);
+    if (!preview) {
+      if (!allowPending) return null;
+      frames.set(tile.id, { kind: "pending" });
+      continue;
+    }
+    if (!preview.image) {
+      frames.set(tile.id, { kind: "none" });
+      continue;
+    }
+    const ratio = measured.get(tile.id) ?? previewRatio(preview) ?? ratioCache.get(preview.image);
+    if (!ratio) {
+      if (!allowPending) return null;
+      frames.set(tile.id, { kind: "ratio", ratio: DEFAULT_RATIO });
+      continue;
+    }
+    frames.set(tile.id, { kind: "ratio", ratio });
+  }
+  return frames;
+}
+
+async function measureTile(tile: Tile, measured: Map<string, number>) {
+  if (tile.kind === "note") return;
+  try {
+    if (tile.kind === "image" || tile.image) {
+      measured.set(tile.id, await measureImage(tile.kind === "image" ? tile.src : tile.image));
+      return;
+    }
+    const preview = await loadPreview(tile.url);
+    if (!preview.image) return;
+    const known = previewRatio(preview);
+    if (known) {
+      ratioCache.set(preview.image, known);
+      measured.set(tile.id, known);
+      return;
+    }
+    measured.set(tile.id, await measureImage(preview.image));
+  } catch {
+    // The snapshot falls back to a stable frame.
+  }
+}
+
+function previewRatio(preview: PagePreview): number | null {
+  if (!preview.image || preview.imageWidth < 20 || preview.imageHeight < 20) return null;
+  return safeRatio(preview.imageWidth / preview.imageHeight);
+}
+
+function measureImage(src: string): Promise<number> {
+  const cached = ratioCache.get(src);
+  if (cached) return Promise.resolve(cached);
+  const inflight = ratioLoads.get(src);
+  if (inflight) return inflight;
+  const pending = new Promise<number>((resolve) => {
+    const img = new Image();
+    img.referrerPolicy = "no-referrer";
+    let resolved = false;
+    const finish = (ratio: number, remember: boolean) => {
+      if (remember) ratioCache.set(src, ratio);
+      if (resolved) return;
+      resolved = true;
+      window.clearTimeout(timer);
+      resolve(ratio);
+    };
+    const timer = window.setTimeout(() => finish(DEFAULT_RATIO, false), 2500);
+    img.onload = () => finish(safeRatio(img.naturalWidth / img.naturalHeight), true);
+    img.onerror = () => finish(DEFAULT_RATIO, true);
+    img.src = src;
+  }).then((ratio) => {
+    ratioLoads.delete(src);
+    return ratio;
+  });
+  ratioLoads.set(src, pending);
+  return pending;
+}
+
+function loadPreview(url: string): Promise<PagePreview> {
+  const known = previewResolved.get(url);
+  if (known) return Promise.resolve(known);
+  const inflight = previewLoads.get(url);
+  if (inflight) return inflight;
+  const pending = (async () => {
+    try {
+      const previewPage = malo().previewPage;
+      if (typeof previewPage !== "function") return EMPTY_PREVIEW;
+      return await previewPage(url);
+    } catch {
+      return EMPTY_PREVIEW;
+    }
+  })().then((preview) => {
+    if (preview.title || preview.image || preview.description) previewResolved.set(url, preview);
+    previewLoads.delete(url);
+    return preview;
+  });
+  previewLoads.set(url, pending);
+  return pending;
+}
+
+function safeRatio(value: number): number {
+  if (!Number.isFinite(value) || value < 0.15 || value > 6) return DEFAULT_RATIO;
+  return value;
+}
 
 function distinct(title: string, site: string): string {
   const trimmed = title.trim();

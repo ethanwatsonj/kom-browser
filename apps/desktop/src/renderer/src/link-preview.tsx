@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import { malo } from "./api";
 
 function emptyPreview(): PagePreview {
-  return { title: "", description: "", image: "", video: "", icon: "", site: "" };
+  return { title: "", description: "", image: "", imageWidth: 0, imageHeight: 0, video: "", icon: "", site: "" };
 }
 
 export function LinkPreview({
@@ -113,6 +113,13 @@ export function LinkPreview({
       </span>
     </button>
   );
+}
+
+export function linkPreviewUrl(value: string): string {
+  const trimmed = value.trim();
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^[\w.-]+\.[a-z]{2,}([/:?#]|$)/i.test(trimmed)) return `https://${trimmed}`;
+  return "";
 }
 
 function distinct(title: string, site: string): string {

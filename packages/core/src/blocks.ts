@@ -52,7 +52,7 @@ export function cleanBlock(input: {
   const url = pageUrl(rawUrl);
   if (!url) return { ok: false, error: "That link is not a page Kom can keep." };
   if (kind === "image") return { ok: true, block: { kind, text: "", url, title } };
-  if (kind === "website") return { ok: true, block: { kind, text: "", url, title: "" } };
+  if (kind === "website") return { ok: true, block: { kind, text: "", url, title: title.trim() } };
   return { ok: true, block: { kind: "clip", text, url, title } };
 }
 

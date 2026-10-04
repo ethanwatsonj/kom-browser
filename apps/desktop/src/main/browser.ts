@@ -1,13 +1,15 @@
 import { dialog, type BrowserWindow, type Session, type WebContentsView } from "electron";
 import { WebContentsView as View } from "electron";
-import { isSensitiveUrl, normalizeAddress } from "@malo/core";
+import { canonicalUrl, isSensitiveUrl, normalizeAddress, previewFromDocument, type PagePreview } from "@malo/core";
 import { randomUUID } from "node:crypto";
 
 export type TabState = {
   id: string;
   communityId: string | null;
+  sourceCommunityId: string | null;
   title: string;
   url: string;
+  favicon: string;
   private: boolean;
   loading: boolean;
   active: boolean;
@@ -28,9 +30,10 @@ type Tab = {
   view: WebContentsView | null;
   title: string;
   url: string;
+  favicon: string;
   private: boolean;
   loading: boolean;
-  origin: { itemId: string; url: string; at: number } | null;
+  origin: { itemId: string; communityId: string | null; url: string; at: number } | null;
 };
 
 export class Browser {
@@ -63,8 +66,10 @@ export class Browser {
     return this.tabs.map((tab) => ({
       id: tab.id,
       communityId: tab.communityId,
+      sourceCommunityId: this.sourceCommunityId(tab),
       title: tab.title || "New tab",
       url: tab.url,
+      favicon: tab.favicon,
       private: tab.private,
       loading: tab.loading,
       active: tab.id === this.activeFor(tab.communityId),
@@ -97,6 +102,7 @@ export class Browser {
       view: null,
       title: "New tab",
       url: "",
+      favicon: "",
       private: isPrivate,
       loading: false,
       origin: null,
@@ -162,20 +168,27 @@ export class Browser {
     void this.offerCapture();
   }
 
-  async navigate(id: string, address: string, origin?: { itemId: string }) {
+  async navigate(id: string, address: string, origin?: { itemId: string; communityId: string | null }) {
     const tab = this.tabs.find((entry) => entry.id === id) ?? this.tabs.find((entry) => entry.id === this.activeId);
     if (!tab) return;
     const url = normalizeAddress(address);
     if (!url || !/^https?:/i.test(url)) return;
     this.activeByCommunity.set(this.key(tab.communityId), tab.id);
     if (this.same(tab.communityId, this.communityId)) this.activeId = tab.id;
+    const loaded = tab.view ? canonicalUrl(tab.view.webContents.getURL()) : null;
+    const target = canonicalUrl(url);
+    const samePage = Boolean(loaded && target && loaded === target);
+    const previousHost = faviconHost(tab.url);
     this.finishDwell(tab, url);
     const view = this.ensureView(tab);
     tab.url = url;
-    tab.loading = true;
-    if (origin) tab.origin = { itemId: origin.itemId, url, at: Date.now() };
+    if (!samePage) {
+      tab.loading = true;
+      if (faviconHost(url) !== previousHost) tab.favicon = "";
+    }
+    if (origin) tab.origin = { itemId: origin.itemId, communityId: origin.communityId, url, at: Date.now() };
     this.publish();
-    await view.webContents.loadURL(url);
+    if (!samePage) await view.webContents.loadURL(url);
   }
 
   back(id: string) {
@@ -202,6 +215,27 @@ export class Browser {
 
   stopFind(id: string) {
     this.view(id)?.webContents.stopFindInPage("clearSelection");
+  }
+
+  async readOpenPage(url: string): Promise<PagePreview | null> {
+    const target = canonicalUrl(url);
+    if (!target || isSensitiveUrl(target)) return null;
+    const tab = [...this.tabs].reverse().find((entry) => {
+      if (entry.private || !entry.view || !entry.url) return false;
+      return canonicalUrl(entry.url) === target;
+    });
+    if (!tab?.view) return null;
+    let fields: unknown = null;
+    try {
+      fields = await tab.view.webContents.executeJavaScript(READ_PAGE, true);
+    } catch {
+      fields = null;
+    }
+    const preview = previewFromDocument(fields && typeof fields === "object" ? fields : {}, target);
+    if (preview.title || preview.image || preview.description) return preview;
+    const label = tab.title.trim();
+    if (!label || label === "New tab") return null;
+    return previewFromDocument({ title: label }, target);
   }
 
   setBounds(bounds: { x: number; y: number; width: number; height: number }) {
@@ -264,6 +298,23 @@ export class Browser {
       tab.title = title;
       this.publish();
     });
+    view.webContents.on("page-favicon-updated", (_event, favicons) => {
+      const next = pickFavicon(favicons);
+      if (next === tab.favicon) return;
+      tab.favicon = next;
+      this.publish();
+    });
+    view.webContents.on("did-start-navigation", (details) => {
+      if (!details.isMainFrame || !/^https?:/i.test(details.url)) return;
+      const nextHost = faviconHost(details.url);
+      const previousHost = faviconHost(tab.url);
+      tab.url = details.url;
+      if (!details.isSameDocument) {
+        tab.loading = true;
+        if (nextHost !== previousHost) tab.favicon = "";
+      }
+      this.publish();
+    });
     view.webContents.on("did-start-loading", () => {
       tab.loading = true;
       this.publish();
@@ -294,6 +345,13 @@ export class Browser {
       tab.view.setVisible(visible);
       if (visible) tab.view.setBounds(this.bounds);
     }
+  }
+
+  private sourceCommunityId(tab: Tab): string | null {
+    const communityId = tab.origin?.communityId;
+    if (!communityId || !tab.origin) return null;
+    if (canonicalUrl(tab.url) !== canonicalUrl(tab.origin.url)) return null;
+    return communityId;
   }
 
   private finishDwell(tab: Tab, nextUrl: string) {
@@ -329,6 +387,50 @@ export class Browser {
       privateWindow: tab.private,
     });
   }
+}
+
+const READ_PAGE = `(() => {
+  const content = (selectors) => {
+    for (const selector of selectors) {
+      const node = document.querySelector(selector);
+      const value = node && node.getAttribute("content");
+      if (value && value.trim()) return value.trim();
+    }
+    return "";
+  };
+  const icon = document.querySelector('link[rel="apple-touch-icon"], link[rel="icon"], link[rel="shortcut icon"]');
+  return {
+    title: content(['meta[property="og:title"]', 'meta[name="twitter:title"]']) || (document.title || "").trim(),
+    description: content(['meta[property="og:description"]', 'meta[name="description"]', 'meta[name="twitter:description"]']),
+    image: content(['meta[property="og:image"]', 'meta[name="twitter:image"]', 'meta[property="twitter:image"]']),
+    imageWidth: content(['meta[property="og:image:width"]']),
+    imageHeight: content(['meta[property="og:image:height"]']),
+    icon: icon && icon.href ? icon.href : "",
+    site: content(['meta[property="og:site_name"]']),
+  };
+})()`;
+
+function faviconHost(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
+}
+
+function pickFavicon(favicons: string[]): string {
+  for (const favicon of favicons) {
+    const safe = safeFavicon(favicon);
+    if (safe) return safe;
+  }
+  return "";
+}
+
+function safeFavicon(value: string): string {
+  if (value.length > 64_000) return "";
+  if (/^https?:\/\//i.test(value)) return value;
+  if (/^data:image\/[a-z0-9.+-]+;/i.test(value)) return value;
+  return "";
 }
 
 function canonicalize(url: string): string {

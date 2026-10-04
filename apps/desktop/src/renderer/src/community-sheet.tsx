@@ -12,7 +12,6 @@ import { malo } from "./api";
 import { ColorPicker } from "./color-picker";
 import { CommunityProfile } from "./community-profile";
 import { EmojiPicker } from "./emoji-picker";
-import { CommunityMark } from "./icons";
 import type { CommunityDetail } from "./types";
 
 export function CommunitySheet({
@@ -60,15 +59,21 @@ export function CommunitySheet({
     <Sheet open={Boolean(communityId)} onOpenChange={(open) => !open && onClose()}>
       <SheetContent className="sm:max-w-md">
         <SheetHeader>
-          <div className="flex items-center gap-3 pr-8">
-            {community ? <CommunityMark emoji={community.emoji} color={community.color} /> : null}
-            <SheetTitle className="min-w-0 truncate">{community?.name ?? "Community"}</SheetTitle>
-          </div>
+          <SheetTitle className="pr-8">Edit details</SheetTitle>
         </SheetHeader>
         {community && detail ? (
           <ScrollArea className="min-h-0 w-full flex-1">
             <div className="flex w-full min-w-0 flex-col gap-5 px-4 pb-6">
               <FieldGroup className="min-w-0">
+                <EmojiPicker
+                  value={community.emoji}
+                  color={community.color}
+                  onChange={(emoji) => {
+                    const next = { ...community, emoji };
+                    setDetail({ ...detail, community: next });
+                    void save(next);
+                  }}
+                />
                 <Field>
                   <FieldLabel htmlFor="community-name">Name</FieldLabel>
                   <Input
@@ -87,15 +92,6 @@ export function CommunitySheet({
                     }}
                   />
                 </Field>
-                <EmojiPicker
-                  value={community.emoji}
-                  color={community.color}
-                  onChange={(emoji) => {
-                    const next = { ...community, emoji };
-                    setDetail({ ...detail, community: next });
-                    void save(next);
-                  }}
-                />
                 <ColorPicker
                   value={community.color}
                   onChange={(color) => {
@@ -135,37 +131,25 @@ export function CommunitySheet({
                   void malo().community(community.id).then(setDetail);
                 }}
               />
-              <div className="flex flex-col gap-2">
-                <h3 className="text-sm font-semibold">Runs</h3>
-                {detail.runs.length === 0 ? <p className="text-sm text-muted-foreground">No runs yet.</p> : null}
-                {detail.runs.map((run) => (
-                  <p key={run.id} className="text-sm text-muted-foreground">
-                    {run.itemsFound} items · ${run.costUsd.toFixed(3)}{run.stopped ? " · stopped" : ""}{run.errors[0] ? ` · ${run.errors[0]}` : ""}
-                  </p>
-                ))}
-              </div>
               <div className="flex gap-2">
-                <Button variant="outline" onClick={() => void malo().exportCommunity(community.id)}>
-                  Export
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    void malo()
+                      .clearSkips(community.id)
+                      .then(() => {
+                        onChanged();
+                        toast.success("Skips reset.");
+                      })
+                      .catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Could not reset skips."))
+                  }
+                >
+                  Reset Skips
                 </Button>
                 <Button variant="destructive" onClick={() => setConfirmDelete(true)}>
                   Delete
                 </Button>
               </div>
-              <Button
-                variant="outline"
-                onClick={() =>
-                  void malo()
-                    .clearSkips(community.id)
-                    .then(() => {
-                      onChanged();
-                      toast.success("Skips reset.");
-                    })
-                    .catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Could not reset skips."))
-                }
-              >
-                Reset skips
-              </Button>
             </div>
           </ScrollArea>
         ) : null}

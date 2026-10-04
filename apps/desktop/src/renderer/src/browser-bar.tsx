@@ -1,5 +1,5 @@
 import { useEffect, useState, type RefObject } from "react";
-import { List, NavArrowLeft, NavArrowRight, Refresh, Search, ViewGrid } from "iconoir-react";
+import { Asterisk, List, NavArrowLeft, NavArrowRight, Refresh, ViewGrid } from "iconoir-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -17,6 +17,7 @@ export function BrowserBar({
   onFindOpen,
   onNavigate,
   onShowPage,
+  onAddBlock,
   view,
   showView,
   onView,
@@ -28,6 +29,7 @@ export function BrowserBar({
   onFindOpen: (open: boolean) => void;
   onNavigate: (address: string) => void;
   onShowPage: () => void;
+  onAddBlock: () => void;
   view: CommunityView;
   showView: boolean;
   onView: (view: CommunityView) => void;
@@ -109,7 +111,7 @@ export function BrowserBar({
             aria-label="Address"
             placeholder="Search or enter address"
             spellCheck={false}
-            className={cn("h-7 rounded-full border-transparent bg-muted px-3 text-sm shadow-none focus-visible:border-ring", noDrag)}
+            className={cn("h-7 rounded-full border-foreground/10 bg-muted px-3 text-sm shadow-none focus-visible:border-ring", noDrag)}
             onFocus={() => setFocused(true)}
             onBlur={() => {
               setFocused(false);
@@ -120,21 +122,24 @@ export function BrowserBar({
         </form>
         {title && !focused ? <p className="min-w-0 shrink truncate text-sm">{title}</p> : null}
         {focused ? null : <div className="min-w-2 flex-1" />}
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className={noDrag}
+              aria-label="Add as block"
+              disabled={!tab?.url || tab.private || !tab.communityId}
+              onClick={onAddBlock}
+            >
+              <Asterisk />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="left" sideOffset={6}>
+            Add as block
+          </TooltipContent>
+        </Tooltip>
         {showView ? <ViewSwitch view={view} onView={onView} /> : null}
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className={noDrag}
-          aria-label="Find in page"
-          disabled={!tab?.url}
-          onClick={() => {
-            const next = !findOpen;
-            onFindOpen(next);
-            if (next && tab?.url) onShowPage();
-          }}
-        >
-          <Search />
-        </Button>
         <span
           aria-hidden
           className={cn(
@@ -179,7 +184,7 @@ function ViewSwitch({ view, onView }: { view: CommunityView; onView: (view: Comm
     { value: "page" as const, label: "List", icon: List },
   ];
   return (
-    <div role="group" aria-label="Community view" className={cn("flex h-7 shrink-0 items-center rounded-full bg-neutral-400 p-0.5", noDrag)}>
+    <div role="group" aria-label="Community view" className={cn("flex h-7 shrink-0 items-center rounded-[4px] bg-neutral-400 p-0.5", noDrag)}>
       {options.map((option) => {
         const selected = view === option.value;
         return (
@@ -190,7 +195,7 @@ function ViewSwitch({ view, onView }: { view: CommunityView; onView: (view: Comm
                 aria-label={option.label}
                 aria-pressed={selected}
                 className={cn(
-                  "flex size-6 items-center justify-center rounded-full text-muted-foreground",
+                  "flex size-6 items-center justify-center rounded-[2px] text-muted-foreground",
                   noDrag,
                   selected ? "bg-card text-foreground shadow-sm" : "hover:text-foreground",
                 )}
@@ -199,7 +204,9 @@ function ViewSwitch({ view, onView }: { view: CommunityView; onView: (view: Comm
                 <option.icon className="size-3.5" />
               </button>
             </TooltipTrigger>
-            <TooltipContent>{option.label}</TooltipContent>
+            <TooltipContent side="left" sideOffset={6}>
+              {option.label}
+            </TooltipContent>
           </Tooltip>
         );
       })}

@@ -1,19 +1,22 @@
 import type { ReactNode } from "react";
 import type { CommunityColor } from "@malo/core";
+import { NavArrowDown } from "iconoir-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { cn } from "@/lib/utils";
-import { COMMUNITY_ICONS, CommunityIcon } from "./icons";
+import { COMMUNITY_ICONS, CommunityIcon, communityIcon } from "./icons";
 
 export function IconMenu({
   value,
   color,
   onChange,
+  className,
   children,
 }: {
   value: string;
   color?: CommunityColor;
   onChange: (emoji: string) => void;
+  className?: string;
   children: ReactNode;
 }) {
   return (
@@ -22,7 +25,10 @@ export function IconMenu({
         <button
           type="button"
           aria-label="Choose icon"
-          className="rounded-2xl outline-none hover:bg-neutral-200 focus-visible:ring-3 focus-visible:ring-ring/50 data-[state=open]:bg-neutral-200"
+          className={cn(
+            "rounded-2xl outline-none hover:bg-neutral-200 focus-visible:ring-3 focus-visible:ring-ring/50 data-[state=open]:bg-neutral-200",
+            className,
+          )}
         >
           {children}
         </button>
@@ -54,26 +60,20 @@ export function EmojiPicker({
   color?: CommunityColor;
   onChange: (emoji: string) => void;
 }) {
+  const selected = communityIcon(value);
   return (
     <Field>
       <FieldLabel>Icon</FieldLabel>
-      <div className="flex flex-wrap items-center gap-2">
-        {COMMUNITY_ICONS.map((choice) => (
-          <button
-            key={choice.emoji}
-            type="button"
-            aria-label={choice.label}
-            aria-pressed={value === choice.emoji}
-            className={cn(
-              "flex size-10 items-center justify-center rounded-xl",
-              value === choice.emoji && "bg-neutral-300 ring-2 ring-ring",
-            )}
-            onClick={() => onChange(choice.emoji)}
-          >
-            <CommunityIcon emoji={choice.emoji} color={color} className="size-6" />
-          </button>
-        ))}
-      </div>
+      <IconMenu
+        value={value}
+        color={color}
+        onChange={onChange}
+        className="flex h-8 w-full items-center gap-2 rounded-lg border border-input bg-transparent px-2.5 text-left text-sm hover:bg-transparent focus-visible:border-ring data-[state=open]:border-ring data-[state=open]:bg-transparent data-[state=open]:ring-3 data-[state=open]:ring-ring/50"
+      >
+        <CommunityIcon emoji={value} color={color} className="size-4" />
+        <span className="min-w-0 flex-1 truncate">{selected.label}</span>
+        <NavArrowDown className="size-4 text-muted-foreground" />
+      </IconMenu>
     </Field>
   );
 }

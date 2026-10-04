@@ -6,12 +6,23 @@ export type PagePreview = {
   title: string;
   description: string;
   image: string;
+  imageWidth: number;
+  imageHeight: number;
   video: string;
   icon: string;
   site: string;
 };
 
-const EMPTY: PagePreview = { title: "", description: "", image: "", video: "", icon: "", site: "" };
+const EMPTY: PagePreview = {
+  title: "",
+  description: "",
+  image: "",
+  imageWidth: 0,
+  imageHeight: 0,
+  video: "",
+  icon: "",
+  site: "",
+};
 
 export async function readPagePreview(raw: string, fetchImpl: typeof fetch = fetch): Promise<PagePreview> {
   const url = canonicalUrl(raw);
@@ -47,6 +58,8 @@ export function previewFromHtml(html: string, pageUrl: string): PagePreview {
   let title = publishedTitle;
   let description = publishedDescription;
   let image = publicHttps(meta(html, ["og:image", "twitter:image", "twitter:image:src"]), pageUrl);
+  let imageWidth = image ? positiveSize(meta(html, ["og:image:width"])) : 0;
+  let imageHeight = image ? positiveSize(meta(html, ["og:image:height"])) : 0;
   let video = mediaUrl(meta(html, ["og:video:secure_url", "og:video", "og:video:url"]), pageUrl, true);
   const heading = pageHeading(html);
   if (usePageBody(publishedTitle, documentTitle(html), heading, pageUrl)) {
@@ -54,14 +67,18 @@ export function previewFromHtml(html: string, pageUrl: string): PagePreview {
     const blurb = pageBlurb(html, heading);
     if (blurb) description = blurb;
     const shot = contentImage(html, pageUrl, image);
-    if (shot) image = shot;
+    if (shot) {
+      image = shot.url;
+      imageWidth = shot.width;
+      imageHeight = shot.height;
+    }
     if (!video) video = pageVideo(html, pageUrl);
   }
   const icon =
     publicHttps(linkHref(html, ["apple-touch-icon", "icon", "shortcut icon"]), pageUrl) ||
     publicHttps("/favicon.ico", pageUrl);
   const site = clip(meta(html, ["og:site_name"]), 80) || siteHost(pageUrl);
-  return { title, description, image, video, icon, site };
+  return { title, description, image, imageWidth, imageHeight, video, icon, site };
 }
 
 function stripEmbedded(html: string): string {
@@ -104,15 +121,25 @@ function pageBlurb(html: string, heading: string): string {
   return "";
 }
 
-function contentImage(html: string, pageUrl: string, ogImage: string): string {
+function contentImage(
+  html: string,
+  pageUrl: string,
+  ogImage: string,
+): { url: string; width: number; height: number } | null {
   for (const tag of html.match(/<img\b[^>]*>/gi) ?? []) {
     const attrs = attributes(tag);
     if (!isContentImage(attrs)) continue;
     const url = publicHttps(imageSource(attrs), pageUrl);
     if (!url || sameResource(url, ogImage)) continue;
-    return url;
+    return { url, width: positiveSize(attrs.get("width") ?? ""), height: positiveSize(attrs.get("height") ?? "") };
   }
-  return "";
+  return null;
+}
+
+function positiveSize(value: string): number {
+  const size = Number(value.trim());
+  if (!Number.isFinite(size) || size <= 0 || size > 20_000) return 0;
+  return Math.round(size);
 }
 
 function isContentImage(attrs: Map<string, string>): boolean {
@@ -225,16 +252,68 @@ function attributes(tag: string): Map<string, string> {
   return attrs;
 }
 
+const NAMED: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  mdash: "—",
+  ndash: "–",
+  hellip: "…",
+  rsquo: "’",
+  lsquo: "‘",
+  rdquo: "”",
+  ldquo: "“",
+  bull: "•",
+  middot: "·",
+};
+
 function decode(value: string): string {
   return value
-    .replace(/&amp;/g, "&")
     .replace(/&#(\d+);/g, (_match, code: string) => point(Number(code)))
     .replace(/&#x([0-9a-f]+);/gi, (_match, code: string) => point(Number.parseInt(code, 16)))
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&nbsp;/g, " ");
+    .replace(/&([a-z]+);/gi, (match, name: string) => NAMED[name.toLowerCase()] ?? match);
+}
+
+export function previewFromDocument(
+  fields: {
+    title?: unknown;
+    description?: unknown;
+    image?: unknown;
+    imageWidth?: unknown;
+    imageHeight?: unknown;
+    icon?: unknown;
+    site?: unknown;
+  },
+  pageUrl: string,
+): PagePreview {
+  const title = text(fields.title);
+  const description = text(fields.description);
+  const image = text(fields.image);
+  const imageWidth = text(fields.imageWidth);
+  const imageHeight = text(fields.imageHeight);
+  const icon = text(fields.icon);
+  const site = text(fields.site);
+  const html = [
+    title ? `<title>${escapeAttr(title)}</title><meta property="og:title" content="${escapeAttr(title)}">` : "",
+    description ? `<meta property="og:description" content="${escapeAttr(description)}">` : "",
+    image ? `<meta property="og:image" content="${escapeAttr(image)}">` : "",
+    imageWidth ? `<meta property="og:image:width" content="${escapeAttr(imageWidth)}">` : "",
+    imageHeight ? `<meta property="og:image:height" content="${escapeAttr(imageHeight)}">` : "",
+    site ? `<meta property="og:site_name" content="${escapeAttr(site)}">` : "",
+    icon ? `<link rel="icon" href="${escapeAttr(icon)}">` : "",
+  ].join("");
+  return previewFromHtml(html, pageUrl);
+}
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function escapeAttr(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 }
 
 function point(code: number): string {
