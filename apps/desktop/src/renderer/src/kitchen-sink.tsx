@@ -58,8 +58,8 @@ export function KitchenSink() {
       <Section title="Type">
         <div className="flex flex-col gap-3">
           <Wordmark className="text-4xl" />
-          <p className="text-2xl font-medium tracking-tight">Page title</p>
-          <p className="text-base">Body copy in Plus Jakarta Sans. The quick brown fox jumps over the lazy dog.</p>
+          <p className="text-2xl font-semibold tracking-tight">Page title</p>
+          <p className="text-base">Body copy in Mona Sans. The quick brown fox jumps over the lazy dog.</p>
           <p className="text-sm text-muted-foreground">Secondary text for descriptions and hints.</p>
           <p className="text-xs text-muted-foreground">Caption</p>
         </div>
@@ -71,7 +71,7 @@ export function KitchenSink() {
           <Palette title="Dark" className="dark" />
         </div>
         <p className="text-xs text-muted-foreground">
-          Neutrals: 100 fill, 200 hover, 300 active, 400 border, 500 hover border, 600 active border, 700 solid, 800 solid hover, 900 secondary text, 1000 primary text.
+          Neutrals: 100 fill (hsl 98), 200 hover (hsl 95), 300 active (hsl 92), 400 border (hsl 89), 500 hover border, 600 active border, 700 solid, 800 solid hover, 900 secondary text, 1000 primary text.
         </p>
       </Section>
 
@@ -370,7 +370,7 @@ function Swatch({ name, className }: { name: string; className: string }) {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-3">
-      <h2 className="text-sm font-medium">{title}</h2>
+      <h2 className="text-sm font-semibold">{title}</h2>
       {children}
     </section>
   );

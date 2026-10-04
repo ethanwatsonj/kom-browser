@@ -137,7 +137,7 @@ export function CommunitySheet({
                 }}
               />
               <div className="flex flex-col gap-2">
-                <h3 className="text-sm font-medium">Sources</h3>
+                <h3 className="text-sm font-semibold">Sources</h3>
                 {detail.sources.map((source) => (
                   <div key={source.id} className="flex w-full min-w-0 items-start justify-between gap-2 rounded-lg border px-3 py-2">
                     <div className="min-w-0">
@@ -158,7 +158,7 @@ export function CommunitySheet({
               </div>
               {detail.suggestions.length > 0 ? (
                 <div className="flex flex-col gap-2">
-                  <h3 className="text-sm font-medium">To check</h3>
+                  <h3 className="text-sm font-semibold">To check</h3>
                   {detail.suggestions.map((suggestion) => (
                     <div key={suggestion.id} className="flex items-center justify-between gap-2">
                       <p className="truncate text-sm">{suggestion.label}</p>
@@ -175,7 +175,7 @@ export function CommunitySheet({
                 </div>
               ) : null}
               <div className="flex flex-col gap-2">
-                <h3 className="text-sm font-medium">Runs</h3>
+                <h3 className="text-sm font-semibold">Runs</h3>
                 {detail.runs.length === 0 ? <p className="text-sm text-muted-foreground">No runs yet.</p> : null}
                 {detail.runs.map((run) => (
                   <p key={run.id} className="text-sm text-muted-foreground">

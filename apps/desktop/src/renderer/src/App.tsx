@@ -368,7 +368,7 @@ export function App() {
                     aria-current={homeActive ? "page" : undefined}
                     className={cn(
                       "flex w-full items-center truncate rounded-lg px-2 py-1.5 text-left text-sm",
-                      homeActive ? "bg-neutral-300 font-medium" : "hover:bg-neutral-200",
+                      homeActive ? "bg-neutral-300 font-medium text-foreground" : "text-muted-foreground hover:bg-neutral-200",
                     )}
                     onClick={() => {
                       leaveNewTab();
@@ -384,7 +384,7 @@ export function App() {
                       key={tab.id}
                       className={cn(
                         "group flex items-center rounded-lg text-sm",
-                        tab.active && reading && !holdPage ? "bg-neutral-300 font-medium" : "hover:bg-neutral-200",
+                        tab.active && reading && !holdPage ? "bg-neutral-300 font-medium text-foreground" : "text-muted-foreground hover:bg-neutral-200",
                       )}
                     >
                       <button

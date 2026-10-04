@@ -1,6 +1,8 @@
 import { app, safeStorage } from "electron";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { decryptChromiumSafeStorage } from "./chromium-safe-storage";
 
 const NAMES = ["anthropic", "openai", "google"] as const;
 export type SecretName = (typeof NAMES)[number];
@@ -26,23 +28,69 @@ function readAll(): Record<string, string> {
 }
 
 export function secretStatus(): Record<SecretName, boolean> {
-  const all = readAll();
   return {
-    anthropic: Boolean(all.anthropic),
-    openai: Boolean(all.openai),
-    google: Boolean(all.google),
+    anthropic: Boolean(getSecret("anthropic")),
+    openai: Boolean(getSecret("openai")),
+    google: Boolean(getSecret("google")),
   };
 }
 
 export function getSecret(name: SecretName): string | null {
   const encoded = readAll()[name];
   if (!encoded) return null;
-  if (!safeStorage.isEncryptionAvailable()) return null;
-  try {
-    return safeStorage.decryptString(Buffer.from(encoded, "base64"));
-  } catch {
-    return null;
+  if (safeStorage.isEncryptionAvailable()) {
+    try {
+      return safeStorage.decryptString(Buffer.from(encoded, "base64"));
+    } catch {
+      // Renaming the app (Malo, then Community, now Kom) creates a new Keychain
+      // item. Ciphertext copied forward still belongs to the previous name.
+    }
   }
+  const recovered = unlockWithPreviousApp(encoded);
+  if (!recovered) return null;
+  try {
+    setSecret(name, recovered);
+  } catch {
+    // The key is usable for this launch even if it cannot be rewritten yet.
+  }
+  return recovered;
+}
+
+// Earlier app names. Electron stores the safeStorage password as
+// "<name> Safe Storage" / "<name> Key", and some versions use "<name>" as the account.
+const PREVIOUS_APP_NAMES = ["Malo", "Community", "Kom"];
+const keychainPasswords = new Map<string, string | null>();
+
+function unlockWithPreviousApp(encoded: string): string | null {
+  if (process.platform !== "darwin") return null;
+  const current = app.getName();
+  for (const name of PREVIOUS_APP_NAMES) {
+    if (name === current) continue;
+    for (const account of [`${name} Key`, name]) {
+      const password = keychainPassword(`${name} Safe Storage`, account);
+      if (!password) continue;
+      const plain = decryptChromiumSafeStorage(encoded, password);
+      if (plain) return plain;
+    }
+  }
+  return null;
+}
+
+function keychainPassword(service: string, account: string): string | null {
+  const id = `${service}\0${account}`;
+  const cached = keychainPasswords.get(id);
+  if (cached !== undefined) return cached;
+  let password: string | null = null;
+  try {
+    password = execFileSync("/usr/bin/security", ["find-generic-password", "-s", service, "-a", account, "-w"], {
+      encoding: "utf8",
+      timeout: 20_000,
+    }).replace(/\n$/, "");
+  } catch {
+    password = null;
+  }
+  keychainPasswords.set(id, password);
+  return password;
 }
 
 export function setSecret(name: SecretName, value: string) {

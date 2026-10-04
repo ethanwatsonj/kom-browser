@@ -54,7 +54,7 @@ export function SettingsView({
     <ScrollArea className="min-h-0 flex-1">
       <div className={cn("mx-auto flex w-full flex-col gap-6 px-8 py-8", section === "sink" ? "max-w-4xl" : "max-w-2xl")}>
         <div className="flex flex-col gap-1">
-          <h1 className="text-2xl font-medium tracking-tight">{SETTINGS_SECTIONS.find(([id]) => id === section)?.[1]}</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">{SETTINGS_SECTIONS.find(([id]) => id === section)?.[1]}</h1>
           {section === "keys" ? (
             <p className="text-sm text-muted-foreground">Bring your own key for Anthropic, ChatGPT, or Google. Keys stay in the macOS Keychain.</p>
           ) : null}
@@ -97,7 +97,7 @@ export function SettingsView({
         {section === "browser" ? (
           <div className="flex flex-col gap-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-medium">History</h2>
+              <h2 className="text-sm font-semibold">History</h2>
               <Button variant="outline" size="sm" onClick={() => void malo().clearHistory().then(() => setHistory([]))}>
                 Clear
               </Button>
@@ -106,7 +106,7 @@ export function SettingsView({
             {history.slice(0, 30).map((entry) => (
               <p key={entry.id} className="truncate text-sm">{entry.title}</p>
             ))}
-            <h2 className="text-sm font-medium">Downloads</h2>
+            <h2 className="text-sm font-semibold">Downloads</h2>
             {downloads.length === 0 ? <p className="text-sm text-muted-foreground">No downloads yet.</p> : null}
             {downloads.map((entry) => (
               <p key={entry.id} className="text-sm">{entry.filename} · {entry.state}</p>

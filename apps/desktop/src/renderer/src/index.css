@@ -1,4 +1,4 @@
-@import "@fontsource-variable/plus-jakarta-sans";
+@import "@fontsource-variable/mona-sans";
 @import "tailwindcss";
 @import "tw-animate-css";
 
@@ -14,16 +14,16 @@
 
 /*
  * 10-step neutral, numbered like Geist (100–1000).
- * 100 fill, 200 hover, 300 active, 400 border, 500 hover border,
- * 600 active border, 700 solid, 800 solid hover, 900 secondary text, 1000 primary text.
+ * 100 fill (hsl 98), 200 hover (hsl 95), 300 active (hsl 92), 400 border (hsl 89),
+ * 500 hover border, 600 active border, 700 solid, 800 solid hover, 900 secondary text, 1000 primary text.
  */
 :root,
 .light {
   color-scheme: light;
-  --neutral-100: oklch(0.97 0 0);
-  --neutral-200: oklch(0.94 0 0);
-  --neutral-300: oklch(0.96 0 0);
-  --neutral-400: oklch(0.86 0 0);
+  --neutral-100: hsl(0 0% 98%);
+  --neutral-200: hsl(0 0% 95%);
+  --neutral-300: hsl(0 0% 92%);
+  --neutral-400: hsl(0 0% 89%);
   --neutral-500: oklch(0.74 0 0);
   --neutral-600: oklch(0.62 0 0);
   --neutral-700: oklch(0.48 0 0);
@@ -150,10 +150,10 @@
   color-scheme: light;
   background: hsl(0 0% 98%);
   color: var(--neutral-1000);
-  --neutral-100: oklch(0.97 0 0);
-  --neutral-200: oklch(0.94 0 0);
-  --neutral-300: oklch(0.96 0 0);
-  --neutral-400: oklch(0.86 0 0);
+  --neutral-100: hsl(0 0% 98%);
+  --neutral-200: hsl(0 0% 95%);
+  --neutral-300: hsl(0 0% 92%);
+  --neutral-400: hsl(0 0% 89%);
   --neutral-500: oklch(0.74 0 0);
   --neutral-600: oklch(0.62 0 0);
   --neutral-700: oklch(0.48 0 0);
@@ -217,7 +217,7 @@
 }
 
 @theme inline {
-  --font-sans: "Plus Jakarta Sans Variable", sans-serif;
+  --font-sans: "Mona Sans Variable", sans-serif;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -276,12 +276,21 @@ body {
 }
 
 @utility font-heading {
-  font-family: "Plus Jakarta Sans Variable", sans-serif;
+  font-weight: 600;
 }
 
 @layer base {
   * {
     border-color: var(--border);
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-weight: 600;
   }
 }
 

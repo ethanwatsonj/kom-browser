@@ -62,3 +62,62 @@ test("page preview uses the fetched title", async () => {
   assert.equal(preview.title, "Craft");
   assert.equal(preview.site, "rauno.me");
 });
+
+const CASE_STUDY = `<html><head>
+  <title>Ethan Watson</title>
+  <meta property="og:title" content="Ethan Watson">
+  <meta property="og:description" content="A pragmatic-yet-playful product designer and systems thinker.">
+  <meta property="og:image" content="https://framerusercontent.com/images/logo.png">
+  <link rel="icon" href="/favicon.png">
+</head><body>
+  <h1>SIMnet <span>Assignment</span> Manager</h1>
+  <p>For 40,000+ faculty each semester, specialists were the only way to manage assignments.</p>
+  <img width="1280" height="1280" sizes="(min-width: 1000px) 24px, (max-width: 809.98px) 24px" src="https://framerusercontent.com/images/avatar.png">
+  <img width="3820" height="1612" sizes="(min-width: 1000px) min(100vw, 1400px)" srcset="https://framerusercontent.com/images/hero.png?scale-down-to=512 512w, https://framerusercontent.com/images/hero.png 3820w">
+  <video src="https://framerusercontent.com/assets/demo.mp4"></video>
+  <video src="http://192.168.1.4/private.mp4"></video>
+</body></html>`;
+
+test("page preview uses the page heading, image, and video when open graph is only the site", () => {
+  const preview = previewFromHtml(CASE_STUDY, "https://ethanwatsup.com/assignment-manager");
+  assert.equal(preview.title, "SIMnet Assignment Manager");
+  assert.match(preview.description, /40,000\+ faculty/);
+  assert.equal(preview.image, "https://framerusercontent.com/images/hero.png");
+  assert.equal(preview.video, "https://framerusercontent.com/assets/demo.mp4");
+  assert.equal(preview.site, "ethanwatsup.com");
+  assert.equal(preview.icon, "https://ethanwatsup.com/favicon.png");
+});
+
+test("page preview keeps the site card on the home page", () => {
+  const preview = previewFromHtml(CASE_STUDY, "https://ethanwatsup.com/");
+  assert.equal(preview.title, "Ethan Watson");
+  assert.equal(preview.image, "https://framerusercontent.com/images/logo.png");
+  assert.equal(preview.video, "");
+});
+
+test("page preview keeps a title written for that page", () => {
+  const preview = previewFromHtml(
+    `<title>Ethan Watson (@ethanwatsup) / X</title>
+     <meta property="og:title" content="Ethan Watson (@ethanwatsup) on X">
+     <meta property="og:image" content="https://pbs.twimg.com/corgi.jpg">
+     <h1>Ethan Watson</h1>
+     <video src="https://cdn.example/loop.mp4"></video>`,
+    "https://x.com/ethanwatsup",
+  );
+  assert.equal(preview.title, "Ethan Watson (@ethanwatsup) on X");
+  assert.equal(preview.image, "https://pbs.twimg.com/corgi.jpg");
+  assert.equal(preview.video, "");
+});
+
+test("page preview reads the body past a large stylesheet", async () => {
+  const css = "a".repeat(160_000);
+  const preview = await readPagePreview("https://ethanwatsup.com/grabbit", async () => {
+    return new Response(`<style>${css}</style><title>Ethan Watson</title><meta property="og:title" content="Ethan Watson"><h1>Grabbit</h1><p>Raising the bar on how designers organize themselves and communicate with others.</p><video src="https://framerusercontent.com/assets/grabbit.mp4"></video>`, {
+      status: 200,
+      headers: { "content-type": "text/html" },
+    });
+  });
+  assert.equal(preview.title, "Grabbit");
+  assert.match(preview.description, /designers organize/);
+  assert.equal(preview.video, "https://framerusercontent.com/assets/grabbit.mp4");
+});

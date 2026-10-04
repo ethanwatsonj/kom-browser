@@ -62,7 +62,7 @@ export function FeedView({
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button variant="ghost" size="icon" aria-label="Details" onClick={onManage}>
-                    <MoreHoriz strokeWidth={4} className="size-5" />
+                    <MoreHoriz strokeWidth={2.5} className="size-4" />
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent>Details</TooltipContent>

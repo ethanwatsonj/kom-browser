@@ -56,7 +56,7 @@ export function CommunityProfile({ community, onSaved }: { community: Community;
   return (
     <section className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-3">
-        <h2 className="text-sm font-medium">Skill</h2>
+        <h2 className="text-sm font-semibold">Skill</h2>
         {editing ? null : (
           <Button variant="ghost" size="sm" onClick={beginEdit}>
             Edit

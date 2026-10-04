@@ -36,7 +36,6 @@ export function SetupView({
   const [person, setPerson] = useState("");
   const [hints, setHints] = useState("");
   const [sources, setSources] = useState<DraftSource[]>(fromTemplate(template));
-  const [capture, setCapture] = useState(false);
   const [busy, setBusy] = useState(false);
   const displayName = template.type === "people" ? person || name : name;
 
@@ -126,7 +125,7 @@ export function SetupView({
         ...draft(),
         name: (name || person).trim(),
         schedule: "daily",
-        captureEnabled: capture,
+        captureEnabled: false,
         sources: selected.map(({ kind, label, config }) => ({ kind, label, config, confirmed: true })),
       });
       const refreshed = await malo().refresh(community.id);
@@ -182,14 +181,10 @@ export function SetupView({
               <Input id="location" value={location} onChange={(event) => setLocation(event.target.value)} placeholder="New York" />
             </Field>
           ) : null}
-          <Field orientation="horizontal">
-            <Switch checked={capture} onCheckedChange={setCapture} id="capture" />
-            <FieldLabel htmlFor="capture">Capture while browsing</FieldLabel>
-          </Field>
         </FieldGroup>
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-medium">Sources</h2>
+            <h2 className="text-sm font-semibold">Sources</h2>
             <div className="flex gap-2">
               {template.type === "people" ? (
                 <Button variant="outline" disabled={busy} onClick={() => void resolvePerson()}>

@@ -11,7 +11,7 @@ import {
   type BlockKind,
   type PageLayout,
 } from "@malo/core";
-import { DotsGrid3x3, Globe, Heart, HeartSolid, MediaImage, Pin, Plus, Quote, Text } from "iconoir-react";
+import { Globe, Heart, HeartSolid, MediaImage, Pin, Plus, Quote, Text } from "iconoir-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
@@ -741,7 +741,7 @@ function EntryShell({
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-sm"
+                size="icon-xs"
                 aria-label={pinned ? "Pinned. Drag to reorder" : "Drag to reorder"}
                 className="cursor-grab touch-none active:cursor-grabbing"
                 onPointerDown={pointerDown}
@@ -752,7 +752,7 @@ function EntryShell({
                   onDragEnd();
                 }}
               >
-                <DotsGrid3x3 strokeWidth={4} className="size-5" />
+                <DragGrip className="size-4" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent>
@@ -828,6 +828,24 @@ function ItemRow({
         </div>
       </div>
     </EntryShell>
+  );
+}
+
+function DragGrip({ className }: { className?: string }) {
+  const dots = [
+    [9.25, 6.5],
+    [14.75, 6.5],
+    [9.25, 12],
+    [14.75, 12],
+    [9.25, 17.5],
+    [14.75, 17.5],
+  ];
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden>
+      {dots.map(([cx, cy]) => (
+        <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="1.75" />
+      ))}
+    </svg>
   );
 }
 

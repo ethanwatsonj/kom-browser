@@ -10,6 +10,7 @@ mac:
   target: dmg
   hardenedRuntime: true
   gatekeeperAssess: false
+  icon: resources/icon.png
 publish:
   provider: generic
   url: https://example.invalid/kommunity

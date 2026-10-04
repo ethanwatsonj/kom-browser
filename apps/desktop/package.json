@@ -11,7 +11,7 @@
     "postinstall": "node ./scripts/brand-dev-electron.mjs && electron-rebuild -f -w better-sqlite3 || true"
   },
   "dependencies": {
-    "@fontsource-variable/plus-jakarta-sans": "^5.3.0",
+    "@fontsource-variable/mona-sans": "^5.3.0",
     "@malo/core": "*",
     "better-sqlite3": "^12.4.1",
     "class-variance-authority": "^0.7.1",
