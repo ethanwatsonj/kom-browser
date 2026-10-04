@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
-const name = "Malo";
+const name = "Kom";
 
 if (process.platform !== "darwin") process.exit(0);
 

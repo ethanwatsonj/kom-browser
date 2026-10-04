@@ -50,7 +50,7 @@ export function cleanBlock(input: {
     };
   }
   const url = pageUrl(rawUrl);
-  if (!url) return { ok: false, error: "That link is not a page Malo can keep." };
+  if (!url) return { ok: false, error: "That link is not a page Kom can keep." };
   if (kind === "image") return { ok: true, block: { kind, text: "", url, title } };
   if (kind === "website") return { ok: true, block: { kind, text: "", url, title: "" } };
   return { ok: true, block: { kind: "clip", text, url, title } };
@@ -78,6 +78,93 @@ export function notesFromBlocks(blocks: Block[]): string[] {
 
 export function pageInformsProfile(blocks: Block[]): boolean {
   return notesFromBlocks(blocks).length > 0;
+}
+
+export const PIN_LIMIT = 3;
+
+export type PageLayout = {
+  pinned: string[];
+  order: string[];
+};
+
+export function blockKey(id: string): string {
+  return `block:${id}`;
+}
+
+export function itemKey(id: string): string {
+  return `item:${id}`;
+}
+
+export function parseEntryKey(key: string): { kind: "block" | "item"; id: string } | null {
+  if (key.startsWith("block:")) return { kind: "block", id: key.slice("block:".length) };
+  if (key.startsWith("item:")) return { kind: "item", id: key.slice("item:".length) };
+  return null;
+}
+
+type Arranged = PageLayout & { visual: string[] };
+
+function arranged(visual: string[], pinned: string[]): Arranged {
+  const allowed = new Set(pinned);
+  const pins = visual.filter((key) => allowed.has(key)).slice(0, PIN_LIMIT);
+  const pinSet = new Set(pins);
+  const order = [...pins, ...visual.filter((key) => !pinSet.has(key))];
+  return { pinned: pins, order, visual: order };
+}
+
+export function pageOrder(input: {
+  blocks: { id: string }[];
+  items: { id: string; foundAt: string }[];
+  layout: PageLayout | null;
+}): Arranged {
+  const blocks = input.blocks.map((block) => blockKey(block.id));
+  const live = new Set([...blocks, ...input.items.map((item) => itemKey(item.id))]);
+  if (!input.layout) return arranged([...blocks, ...input.items.map((item) => itemKey(item.id))], []);
+  const pinned = input.layout.pinned.filter((key) => live.has(key)).slice(0, PIN_LIMIT);
+  const pinSet = new Set(pinned);
+  const known = new Set([...input.layout.pinned, ...input.layout.order]);
+  const fresh = input.items
+    .filter((item) => !known.has(itemKey(item.id)))
+    .sort((a, b) => b.foundAt.localeCompare(a.foundAt) || a.id.localeCompare(b.id))
+    .map((item) => itemKey(item.id));
+  const freshSet = new Set(fresh);
+  const rest = input.layout.order.filter((key) => live.has(key) && !pinSet.has(key) && !freshSet.has(key));
+  const placed = new Set([...pinned, ...fresh, ...rest]);
+  const stray = blocks.filter((key) => !placed.has(key));
+  return arranged([...pinned, ...fresh, ...rest, ...stray], pinned);
+}
+
+export function moveEntry(visual: string[], pinned: string[], key: string, toIndex: number): Arranged {
+  if (!visual.includes(key)) return arranged(visual, pinned);
+  const pinCount = Math.min(pinned.filter((entry) => visual.includes(entry)).length, PIN_LIMIT);
+  const wasPinned = pinned.includes(key);
+  let target = Math.max(0, Math.min(toIndex, visual.length - 1));
+  if (!wasPinned && pinCount >= PIN_LIMIT && target < pinCount) target = pinCount;
+  const next = visual.filter((entry) => entry !== key);
+  next.splice(Math.max(0, Math.min(target, next.length)), 0, key);
+  const pinSet = new Set(pinned.filter((entry) => entry !== key && visual.includes(entry)));
+  if (next.indexOf(key) < pinCount && (wasPinned || pinSet.size < PIN_LIMIT)) pinSet.add(key);
+  return arranged(next, [...pinSet]);
+}
+
+export function pinEntry(
+  visual: string[],
+  pinned: string[],
+  key: string,
+): ({ ok: true } & Arranged) | { ok: false; error: string } {
+  if (!visual.includes(key)) return { ok: false, error: "That block is not on the page." };
+  if (pinned.includes(key)) return { ok: true, ...arranged(visual, pinned) };
+  const pins = pinned.filter((entry) => visual.includes(entry));
+  if (pins.length >= PIN_LIMIT) return { ok: false, error: "You can pin three things." };
+  const next = visual.filter((entry) => entry !== key);
+  next.splice(Math.min(pins.length, next.length), 0, key);
+  return { ok: true, ...arranged(next, [...pins, key]) };
+}
+
+export function unpinEntry(visual: string[], pinned: string[], key: string): Arranged {
+  const pins = pinned.filter((entry) => entry !== key && visual.includes(entry));
+  const next = visual.filter((entry) => entry !== key);
+  next.splice(Math.min(pins.length, next.length), 0, key);
+  return arranged(next, pins);
 }
 
 function pageUrl(raw: string): string | null {

@@ -1,5 +1,5 @@
-appId: com.malo.desktop
-productName: Malo
+appId: com.kommunity.desktop
+productName: Kom
 directories:
   output: release
 files:
@@ -12,4 +12,4 @@ mac:
   gatekeeperAssess: false
 publish:
   provider: generic
-  url: https://example.invalid/malo
+  url: https://example.invalid/kommunity

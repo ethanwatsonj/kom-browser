@@ -12,6 +12,7 @@ import {
 import { notesFromBlocks } from "./blocks.ts";
 import { communityProfile, plainProfile } from "./profile.ts";
 import { identityPrompt, profilePrompt, proposeSourcesPrompt, scoreSystemPrompt, scoreUserPrompt } from "./prompts.ts";
+import { blurbFrom, headingFrom, postsFromProfile, socialProfiles, titleFrom, workLinks } from "./site-pages.ts";
 import { isBakedSource, isTemplateCommunityName } from "./templates.ts";
 import { isAutomationBlocked, isSensitiveUrl } from "./privacy.ts";
 import { heuristicScore } from "./taste.ts";
@@ -149,6 +150,18 @@ export function communitySearchText(community: Community, blocks: Block[]): stri
   return lines.join("\n").slice(0, 1500);
 }
 
+export function communitySiteUrls(blocks: Block[]): string[] {
+  const found: string[] = [];
+  for (const block of blocks) {
+    if (block.kind !== "website" || !block.url.trim()) continue;
+    const url = canonicalUrl(block.url);
+    if (!url || found.includes(url)) continue;
+    found.push(url);
+    if (found.length >= 4) break;
+  }
+  return found;
+}
+
 export function communitySeedUrls(community: Community, blocks: Block[]): string[] {
   const raw = [
     ...blocks.flatMap((block) =>
@@ -178,7 +191,7 @@ export async function readSource(source: Source, community: Community, ctx: Read
   if (source.kind === "rss") {
     const url = source.config.url ?? "";
     if (!canonicalUrl(url)) return { candidates: [], health: "failing", error: "Feed URL is missing." };
-    const body = await readBody(ctx.fetch, url, { "user-agent": "Malo/0.1" });
+    const body = await readBody(ctx.fetch, url, { "user-agent": "Kom/0.1" });
     if (!body.ok) return { candidates: [], health: "failing", error: body.error };
     const candidates = parseFeed(body.text, source.id, kind);
     if (candidates.length === 0) return { candidates: [], health: "degraded", error: "Feed parsed with no items." };
@@ -189,7 +202,7 @@ export async function readSource(source: Source, community: Community, ctx: Read
     if (!GITHUB_REPO.test(repo)) return { candidates: [], health: "failing", error: "GitHub repo must look like owner/name." };
     const body = await readBody(ctx.fetch, `https://api.github.com/repos/${repo}/releases?per_page=5`, {
       accept: "application/vnd.github+json",
-      "user-agent": "Malo/0.1",
+      "user-agent": "Kom/0.1",
     });
     if (!body.ok) return { candidates: [], health: "failing", error: body.error };
     try {
@@ -204,7 +217,7 @@ export async function readSource(source: Source, community: Community, ctx: Read
   if (source.kind === "jsonld") {
     const url = source.config.url ?? "";
     if (!canonicalUrl(url)) return { candidates: [], health: "failing", error: "Page URL is missing." };
-    const body = await readBody(ctx.fetch, url, { "user-agent": "Malo/0.1" });
+    const body = await readBody(ctx.fetch, url, { "user-agent": "Kom/0.1" });
     if (!body.ok) return { candidates: [], health: "failing", error: body.error };
     const candidates = parseJsonLd(body.text.slice(0, 500_000), source.id, url);
     return candidates.length
@@ -221,7 +234,7 @@ export async function readSource(source: Source, community: Community, ctx: Read
         : source.kind === "lever"
           ? `https://api.lever.co/v0/postings/${board}?mode=json`
           : `https://api.ashbyhq.com/posting-api/job-board/${board}`;
-    const body = await readBody(ctx.fetch, endpoint, { "user-agent": "Malo/0.1" });
+    const body = await readBody(ctx.fetch, endpoint, { "user-agent": "Kom/0.1" });
     if (!body.ok) return { candidates: [], health: "failing", error: body.error };
     try {
       const json = JSON.parse(body.text) as unknown;
@@ -274,6 +287,77 @@ function hitsToCandidates(hits: SearchHit[], kind: ItemKind, sourceId: string): 
   });
 }
 
+const PAGE_HEADERS = {
+  "user-agent":
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  accept: "text/html,application/xhtml+xml",
+};
+
+async function fetchPage(fetchImpl: typeof fetch, url: string): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8_000);
+  try {
+    const response = await fetchImpl(url, { signal: controller.signal, redirect: "follow", headers: PAGE_HEADERS });
+    if (!response.ok) return null;
+    const type = response.headers.get("content-type") ?? "";
+    if (type && !type.includes("html") && !type.includes("text")) return null;
+    return (await response.text()).slice(0, 200_000);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function readKnownSites(community: Community, blocks: Block[], fetchImpl: typeof fetch): Promise<Candidate[]> {
+  const sourceId = `site:${community.id}`;
+  const allowed = kindsFor(community.type);
+  const pageKind = (["case_study", "post"] as const).find((kind) => allowed.includes(kind)) ?? allowed[0] ?? "post";
+  const tweetKind = allowed.includes("tweet") ? "tweet" : pageKind;
+  const candidates: Candidate[] = [];
+  const seen = new Set<string>();
+  const profiles: string[] = [];
+  const push = (url: string, title: string, summary: string, kind: ItemKind) => {
+    const canonical = canonicalUrl(url);
+    if (!canonical || seen.has(canonical)) return;
+    if (isSensitiveUrl(canonical) || isAutomationBlocked(canonical)) return;
+    seen.add(canonical);
+    candidates.push({
+      url: canonical,
+      title: clip(title || canonical, 180),
+      summary: clip(summary, 500),
+      kind,
+      sourceId,
+      eventDate: null,
+      venue: null,
+      price: null,
+    });
+  };
+
+  for (const site of communitySiteUrls(blocks)) {
+    const html = await fetchPage(fetchImpl, site);
+    if (!html) continue;
+    const siteTitle = titleFrom(html);
+    for (const link of workLinks(html, site)) {
+      const page = await fetchPage(fetchImpl, link.url);
+      const heading = page ? headingFrom(page) : "";
+      const title = heading && heading.toLowerCase() !== siteTitle.toLowerCase() ? heading : link.title || heading;
+      push(link.url, title, page ? blurbFrom(page) : "", pageKind);
+    }
+    for (const profile of socialProfiles(html, site)) {
+      if (!profiles.includes(profile)) profiles.push(profile);
+    }
+  }
+
+  for (const profile of profiles.slice(0, 2)) {
+    const html = await fetchPage(fetchImpl, profile);
+    push(profile, html ? titleFrom(html) : profile, html ? blurbFrom(html) : "", tweetKind);
+    if (!html) continue;
+    for (const post of postsFromProfile(html, profile)) push(post.url, post.title, post.snippet, tweetKind);
+  }
+  return candidates;
+}
+
 async function readCommunityPage(
   community: Community,
   blocks: Block[],
@@ -282,11 +366,16 @@ async function readCommunityPage(
 ): Promise<{ candidates: Candidate[]; error: string | null }> {
   const query = communitySearchText(community, blocks);
   const seeds = communitySeedUrls(community, blocks);
-  if (!query && seeds.length === 0) return { candidates: [], error: null };
-  if (!ctx.search) return { candidates: [], error: "Add an Anthropic, ChatGPT, or Google key in Settings." };
+  const sites = await readKnownSites(community, blocks, ctx.fetch);
+  if (!query && seeds.length === 0 && sites.length === 0) return { candidates: [], error: null };
+  if (!ctx.search) {
+    return sites.length > 0
+      ? { candidates: sites, error: null }
+      : { candidates: [], error: "Add an Anthropic, ChatGPT, or Google key in Settings." };
+  }
   if (!budget.canSpend(ESTIMATED_SEARCH_USD)) {
-    budget.stopped = true;
-    return { candidates: [], error: null };
+    budget.stopped = sites.length === 0;
+    return { candidates: sites, error: null };
   }
   const kind = kindsFor(community.type)[0] ?? "article";
   const sourceId = `page:${community.id}`;
@@ -310,9 +399,9 @@ async function readCommunityPage(
         candidates.push(...next);
       }
     }
-    return { candidates, error: null };
+    return { candidates: [...sites, ...candidates], error: null };
   } catch (error) {
-    return { candidates, error: error instanceof Error ? error.message : "Search failed" };
+    return { candidates: [...sites, ...candidates], error: error instanceof Error ? error.message : "Search failed" };
   }
 }
 
@@ -343,6 +432,10 @@ export async function sweepCommunity(input: {
 
   const fresh = dedupeCandidates(collected).filter((candidate) => keepCandidate(candidate, existing));
   const scored = await scoreAll(fresh, input.community, input.model, input.rates, input.budget, errors);
+  for (const item of scored) {
+    if (item.sourceId.startsWith("site:")) item.score = Math.max(item.score, 0.86);
+  }
+  scored.sort((a, b) => b.score - a.score);
   return {
     items: scored.filter((item) => item.score > 0.3),
     sourceUpdates,
@@ -475,7 +568,7 @@ export async function writeCommunityProfile(
 }
 
 export async function discoverFeed(pageUrl: string, fetchImpl: typeof fetch): Promise<string | null> {
-  const body = await readBody(fetchImpl, pageUrl, { "user-agent": "Malo/0.1" });
+  const body = await readBody(fetchImpl, pageUrl, { "user-agent": "Kom/0.1" });
   if (!body.ok) return null;
   return discoverFeedUrl(body.text, pageUrl);
 }

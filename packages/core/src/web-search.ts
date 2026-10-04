@@ -99,7 +99,7 @@ function searchPrompt(query: string, limit: number): string {
     "Return only JSON: {\"results\":[{\"url\":\"\",\"title\":\"\",\"snippet\":\"\"}]}",
     `Include at most ${limit} pages.`,
     "Every url must be a real https page from the search. Do not invent urls.",
-    "Skip login walls, LinkedIn, and X.",
+    "Skip login walls and LinkedIn. Include case studies on the person's own site, and their X or Twitter account and posts.",
   ].join("\n");
 }
 
@@ -290,8 +290,10 @@ const BROWSER_HEADERS = {
 export function htmlSearchQuery(query: string): string {
   const similar = query.match(/pages similar to\s+(https?:\/\/\S+)/i)?.[1];
   if (similar) return hostnameOf(similar) ?? similar;
+  const named = query.match(/^Name:\s*"([^"]+)"/m)?.[1]?.trim() ?? "";
   const profile = query.match(/^(?:Community profile|Taste):\s*(.+)$/m)?.[1]?.trim() ?? "";
   const hosts = [...new Set([...query.matchAll(/https?:\/\/\S+/g)].flatMap((match) => hostnameOf(match[0]) ?? []))].slice(0, 4);
+  if (named) return [named, ...hosts].filter(Boolean).join(" ").slice(0, 240);
   if (profile || hosts.length > 0) return [profile, ...hosts].filter(Boolean).join(" ").slice(0, 240);
   return query.replace(/\s+/g, " ").trim().slice(0, 240);
 }
@@ -494,7 +496,7 @@ async function scrapePage(fetchImpl: typeof fetch, url: string): Promise<{ url: 
     const response = await fetchImpl(url, {
       signal: controller.signal,
       redirect: "follow",
-      headers: { "user-agent": "Malo/0.1", accept: "text/html,text/plain" },
+      headers: { "user-agent": "Kom/0.1", accept: "text/html,text/plain" },
     });
     if (response.status === 404 || response.status === 410) return null;
     const landed = landedUrl(response.url || url);

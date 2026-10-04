@@ -1,5 +1,5 @@
 import type { Community } from "@malo/core";
-import { MoreHoriz } from "iconoir-react";
+import { Heart, HeartSolid, MoreHoriz } from "iconoir-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
@@ -10,7 +10,7 @@ import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { malo } from "./api";
 import { PageBlocks } from "./page-blocks";
-import { CommunityIcon, CommunityMark } from "./icons";
+import { CommunityMark } from "./icons";
 import { LinkPreview } from "./link-preview";
 import type { FeedItem } from "./types";
 
@@ -24,6 +24,7 @@ export function FeedView({
   onRefresh,
   onManage,
   onCreate,
+  itemsReady,
 }: {
   community: Community | null;
   items: FeedItem[];
@@ -34,27 +35,13 @@ export function FeedView({
   onRefresh: () => Promise<void>;
   onManage: () => void;
   onCreate: () => void;
+  itemsReady: boolean;
 }) {
   const [refreshing, setRefreshing] = useState(false);
-  const [pageEpoch, setPageEpoch] = useState(0);
   const title = community?.name ?? "My Communities";
 
-  async function keep(item: FeedItem) {
-    const blocks = await malo().blocks(item.communityId);
-    const kept = blocks.some((block) => block.kind === "website" && block.url === item.url);
-    if (!kept) {
-      await malo().saveBlock({
-        communityId: item.communityId,
-        kind: "website",
-        text: "",
-        url: item.url,
-        title: "",
-        afterId: blocks.at(-1)?.id ?? null,
-      });
-    }
-    await malo().feedback({ communityId: item.communityId, itemId: item.id, url: item.url, signal: "save" });
-    if (community?.id === item.communityId) setPageEpoch((epoch) => epoch + 1);
-    onChanged();
+  async function like(item: FeedItem) {
+    await malo().feedback({ communityId: item.communityId, itemId: item.id, url: item.url, signal: "like" });
   }
 
   async function skip(item: FeedItem) {
@@ -75,7 +62,7 @@ export function FeedView({
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button variant="ghost" size="icon" aria-label="Details" onClick={onManage}>
-                    <MoreHoriz />
+                    <MoreHoriz strokeWidth={4} className="size-5" />
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent>Details</TooltipContent>
@@ -95,7 +82,17 @@ export function FeedView({
           ) : null}
         </div>
         <div className={cn("flex flex-col gap-6", community && "pl-[4.5rem]")}>
-          {community ? <PageBlocks communityId={community.id} epoch={pageEpoch} onOpenUrl={onOpenUrl} /> : null}
+          {community ? (
+            <PageBlocks
+              communityId={community.id}
+              items={items}
+              itemsReady={itemsReady}
+              onOpenUrl={onOpenUrl}
+              onOpenItem={onOpen}
+              onLike={like}
+              onSkip={(item) => void skip(item).catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Could not skip that."))}
+            />
+          ) : null}
           {digest.length > 0 ? (
             <section className="flex flex-col gap-3">
               <h2 className="font-heading text-sm">Coming up</h2>
@@ -105,38 +102,37 @@ export function FeedView({
                   item={item}
                   showCommunity={!community}
                   onOpen={() => onOpen(item)}
-                  onKeep={() => void keep(item).catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Could not keep that."))}
+                  onLike={() => like(item)}
                   onSkip={() => void skip(item).catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Could not skip that."))}
                 />
               ))}
             </section>
           ) : null}
-          {items.length === 0 ? (
-            community ? null : (
-              <Empty className="border">
-                <EmptyHeader>
-                  <EmptyTitle>No communities yet</EmptyTitle>
-                  <EmptyDescription>A community can be a person, a project, or something nearby.</EmptyDescription>
-                </EmptyHeader>
-                <EmptyContent>
-                  <Button onClick={onCreate}>New community</Button>
-                </EmptyContent>
-              </Empty>
-            )
-          ) : (
+          {!community && items.length === 0 ? (
+            <Empty className="border">
+              <EmptyHeader>
+                <EmptyTitle>No communities yet</EmptyTitle>
+                <EmptyDescription>A community can be a person, a project, or something nearby.</EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button onClick={onCreate}>New community</Button>
+              </EmptyContent>
+            </Empty>
+          ) : null}
+          {!community && items.length > 0 ? (
             <section className="flex flex-col gap-3">
               {items.map((item) => (
                 <ItemBlock
                   key={item.id}
                   item={item}
-                  showCommunity={!community}
+                  showCommunity
                   onOpen={() => onOpen(item)}
-                  onKeep={() => void keep(item).catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Could not keep that."))}
+                  onLike={() => like(item)}
                   onSkip={() => void skip(item).catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Could not skip that."))}
                 />
               ))}
             </section>
-          )}
+          ) : null}
         </div>
       </div>
     </ScrollArea>
@@ -147,37 +143,51 @@ function ItemBlock({
   item,
   showCommunity = false,
   onOpen,
-  onKeep,
+  onLike,
   onSkip,
 }: {
   item: FeedItem;
   showCommunity?: boolean;
   onOpen: () => void;
-  onKeep: () => void;
+  onLike: () => Promise<void>;
   onSkip: () => void;
 }) {
+  const [liked, setLiked] = useState(item.liked);
   const when = [item.eventDate, item.venue, item.price].filter(Boolean).join(" · ");
   return (
     <div className="flex flex-col gap-1">
       {showCommunity ? (
-        <span className="inline-flex items-center gap-1.5 px-1 text-xs text-muted-foreground">
-          <CommunityIcon emoji={item.communityEmoji} color={item.communityColor} className="size-3.5" />
-          {item.communityName}
-        </span>
+        <span className="px-1 text-xs font-medium text-muted-foreground">{item.communityName}</span>
       ) : null}
       <LinkPreview url={item.url} title={item.title} description={item.summary} onOpen={onOpen} />
       {when ? <p className="px-1 text-xs text-muted-foreground">{when}</p> : null}
-      <ItemActions onKeep={onKeep} onSkip={onSkip} />
+      <ItemActions
+        liked={liked}
+        onLike={() => {
+          if (liked) return;
+          setLiked(true);
+          void onLike().catch((error: unknown) => {
+            setLiked(false);
+            toast.error(error instanceof Error ? error.message : "Could not save that.");
+          });
+        }}
+        onSkip={onSkip}
+      />
     </div>
   );
 }
 
-function ItemActions({ onKeep, onSkip }: { onKeep: () => void; onSkip: () => void }) {
+function ItemActions({ liked, onLike, onSkip }: { liked: boolean; onLike: () => void; onSkip: () => void }) {
   return (
     <div className="flex items-center gap-1">
-      <Button variant="outline" size="sm" onClick={onKeep}>
-        Keep
-      </Button>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button variant="ghost" size="icon-sm" aria-label="More like this" aria-pressed={liked} onClick={onLike}>
+            {liked ? <HeartSolid className="text-rose-600" /> : <Heart />}
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>More like this</TooltipContent>
+      </Tooltip>
       <Button variant="ghost" size="sm" onClick={onSkip}>
         Skip
       </Button>

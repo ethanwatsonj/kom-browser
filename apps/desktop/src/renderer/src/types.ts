@@ -5,6 +5,7 @@ export type FeedItem = Item & {
   communityType: CommunityType;
   communityEmoji: string;
   communityColor: Community["color"];
+  liked: boolean;
 };
 
 export type Settings = {

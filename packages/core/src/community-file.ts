@@ -154,7 +154,7 @@ export function parseCommunityFile(raw: string): { ok: true; file: CommunityFile
     return { ok: false, error: "That file is not JSON." };
   }
   const parsed = fileSchema.safeParse(json);
-  if (!parsed.success) return { ok: false, error: "That file is not a Malo community." };
+  if (!parsed.success) return { ok: false, error: "That file is not a Kom file." };
   const blocks = [];
   for (const block of parsed.data.blocks) {
     const cleaned = cleanBlock(block);

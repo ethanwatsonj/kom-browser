@@ -18,7 +18,7 @@ export function toIcs(item: Pick<Item, "title" | "url" | "summary" | "eventDate"
   const lines = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
-    "PRODID:-//Malo//Community//EN",
+    "PRODID:-//kommunity.com//Kom//EN",
     "BEGIN:VEVENT",
     `UID:${escapeIcs(item.url)}`,
     `SUMMARY:${escapeIcs(item.title)}`,

@@ -1,4 +1,4 @@
-import type { Block, Community, PagePreview } from "@malo/core";
+import type { Block, Community, PageLayout, PagePreview } from "@malo/core";
 import type { CaptureOffer, CommunityDetail, FeedItem, IdentityResult, ProposedSource, RefreshResult, Settings, TabState } from "./types";
 
 type Bridge = {
@@ -11,6 +11,8 @@ type Bridge = {
   saveBlock(input: unknown): Promise<Block>;
   deleteBlock(id: string): Promise<void>;
   moveBlock(id: string, direction: "up" | "down"): Promise<Block[]>;
+  layout(communityId: string): Promise<PageLayout | null>;
+  saveLayout(input: { communityId: string; pinned: string[]; order: string[] }): Promise<PageLayout>;
   previewPage(url: string): Promise<PagePreview>;
   pickImage(): Promise<string | null>;
   saveSource(input: unknown): Promise<void>;

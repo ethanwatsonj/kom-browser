@@ -22,6 +22,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { COMMUNITY_ICONS, CommunityMark } from "./icons";
+import { Wordmark } from "./wordmark";
 
 const SEMANTIC = [
   ["background", "bg-background"],
@@ -56,9 +57,9 @@ export function KitchenSink() {
     <div className="flex flex-col gap-10">
       <Section title="Type">
         <div className="flex flex-col gap-3">
-          <p className="font-heading text-4xl tracking-tight">Malo</p>
+          <Wordmark className="text-4xl" />
           <p className="text-2xl font-medium tracking-tight">Page title</p>
-          <p className="text-base">Body copy in IBM Plex Sans. The quick brown fox jumps over the lazy dog.</p>
+          <p className="text-base">Body copy in Plus Jakarta Sans. The quick brown fox jumps over the lazy dog.</p>
           <p className="text-sm text-muted-foreground">Secondary text for descriptions and hints.</p>
           <p className="text-xs text-muted-foreground">Caption</p>
         </div>

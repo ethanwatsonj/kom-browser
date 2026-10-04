@@ -1,7 +1,20 @@
 export { sweepCommunity, sweepSources, readSource, proposeSources, proposeIdentity, writeCommunityProfile, discoverFeed } from "./agent.ts";
 export type { ProposedSource, ScoredCandidate, SweepResult, ReadContext, SourceUpdate } from "./agent.ts";
-export { cleanBlock, mediaFileName, notesFromBlocks, pageInformsProfile } from "./blocks.ts";
-export type { BlockFields } from "./blocks.ts";
+export {
+  PIN_LIMIT,
+  blockKey,
+  cleanBlock,
+  itemKey,
+  mediaFileName,
+  moveEntry,
+  notesFromBlocks,
+  pageInformsProfile,
+  pageOrder,
+  parseEntryKey,
+  pinEntry,
+  unpinEntry,
+} from "./blocks.ts";
+export type { BlockFields, PageLayout } from "./blocks.ts";
 export { canonicalUrl, dedupeCandidates, hostnameOf, normalizeAddress } from "./canonical.ts";
 export { COMMUNITY_COLORS, communityColor, communityShade, isCommunityColor, randomCommunityColor, resolveCommunityColor } from "./colors.ts";
 export type { CommunityColor } from "./colors.ts";

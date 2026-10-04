@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import { malo } from "./api";
+import { Wordmark } from "./wordmark";
 import { KitchenSink } from "./kitchen-sink";
 import type { Settings } from "./types";
 
@@ -128,7 +129,8 @@ export function SettingsView({
         {section === "sink" ? <KitchenSink /> : null}
         {section === "about" ? (
           <div className="flex flex-col gap-3">
-            <p className="text-sm">Malo {settings.version}. A companion browser for community time, not a Chrome replacement.</p>
+            <Wordmark className="text-3xl" />
+            <p className="text-sm">Kom {settings.version}. A companion browser for community time, not a Chrome replacement.</p>
             <p className="text-sm text-muted-foreground">
               Chromium security fixes come from Electron. Packaged builds check for an update on launch when a release feed is configured. Until then, install new builds yourself and stay on the current stable Electron.
             </p>

@@ -25,7 +25,7 @@ const SENSITIVE_SUFFIXES = [
 
 const SENSITIVE_LABELS = ["bank", "banking", "mychart", "healthcare", "patient"];
 
-const NO_AUTOMATION_SUFFIXES = ["linkedin.com", "twitter.com", "x.com"];
+const NO_AUTOMATION_SUFFIXES = ["linkedin.com"];
 
 function hostMatches(hostname: string, suffix: string): boolean {
   return hostname === suffix || hostname.endsWith(`.${suffix}`);

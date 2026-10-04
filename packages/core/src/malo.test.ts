@@ -3,7 +3,7 @@ import test from "node:test";
 import { Budget, remainingBudget } from "./cost.ts";
 import { canonicalUrl } from "./canonical.ts";
 import { captureAllowed, isAutomationBlocked, isSensitiveUrl } from "./privacy.ts";
-import { cleanBlock } from "./blocks.ts";
+import { cleanBlock, moveEntry, pageOrder, pinEntry, unpinEntry } from "./blocks.ts";
 import { parseCommunityFile, serializeCommunity } from "./community-file.ts";
 import { toIcs } from "./ics.ts";
 import { sourcesFromIdentity } from "./identity.ts";
@@ -11,6 +11,7 @@ import { parseFeed } from "./parse-feed.ts";
 import { parseGithubReleases, parseGreenhouse, parseJsonLd } from "./parse-structured.ts";
 import { displayScore, isDue, offThePage, rankItems, upcomingEvents } from "./taste.ts";
 import { sweepCommunity, sweepSources, writeCommunityProfile } from "./agent.ts";
+import { postsFromProfile, socialProfiles, workLinks } from "./site-pages.ts";
 import { applyCommunityProfile } from "./profile.ts";
 import { htmlSearchQuery, modelWebSearch, parseBrave, parseDuckDuckGo, parseSearchHits } from "./web-search.ts";
 import { emptyTaste, tierFor, type Block, type Community, type Feedback, type Item, type Source } from "./types.ts";
@@ -29,7 +30,8 @@ test("sensitive and logged-in hosts are refused", () => {
   assert.equal(isSensitiveUrl("https://mail.google.com/mail"), true);
   assert.equal(isSensitiveUrl("https://rauno.me"), false);
   assert.equal(isAutomationBlocked("https://www.linkedin.com/in/someone"), true);
-  assert.equal(isAutomationBlocked("https://x.com/someone"), true);
+  assert.equal(isAutomationBlocked("https://x.com/someone"), false);
+  assert.equal(isAutomationBlocked("https://twitter.com/someone"), false);
   assert.deepEqual(captureAllowed({ url: "https://bank.example/a", captureEnabled: true, privateWindow: false }), {
     ok: false,
     reason: "This site is on the sensitive list.",
@@ -314,6 +316,70 @@ test("a sweep searches from the name, taste, and community page", async () => {
   assert.deepEqual(result.items.map((entry) => entry.url), ["https://ethan.example/about"]);
 });
 
+test("a sweep reads case studies and posts from the person's site", async () => {
+  const community = { ...baseCommunity(), name: "Ethan Watson", type: "people" as const };
+  const blocks: Block[] = [
+    { id: "b", communityId: community.id, position: 0, kind: "website", text: "", url: "https://ethanwatsup.com", title: "" },
+  ];
+  const result = await sweepCommunity({
+    community,
+    sources: [],
+    blocks,
+    existingUrls: ["https://ethanwatsup.com"],
+    model: {
+      id: "test-mini",
+      async complete() {
+        return { text: '{"items":[]}', inputTokens: 1, outputTokens: 1 };
+      },
+    },
+    rates: { inputPerMillion: 0.15, outputPerMillion: 0.6 },
+    budget: new Budget(2),
+    ctx: {
+      fetch: async (input) => {
+        const url = String(input);
+        if (url === "https://ethanwatsup.com") {
+          return new Response(
+            '<a href="./about">About</a><a href="./assignment-manager">Designing</a><a href="https://x.com/ethanwatsup">X</a><a href="https://www.linkedin.com/in/ethanjwatson/">LinkedIn</a>',
+          );
+        }
+        if (url === "https://ethanwatsup.com/assignment-manager") {
+          return new Response("<h1>SIMnet Assignment Manager</h1><p>For 40,000+ faculty each semester, specialists were the only way to manage assignments.</p>");
+        }
+        if (url === "https://x.com/ethanwatsup") {
+          return new Response(
+            '<title>Ethan Watson (@ethanwatsup) / X</title><meta name="description" content="Designer at McGraw Hill"><div data-href="/ethanwatsup/status/2101353815878377649"><div dir="auto">Been making my own screen capture tool, Snipsnap.</div></div>',
+          );
+        }
+        return new Response("missing", { status: 404 });
+      },
+      search: { id: "web", async search() { return []; } },
+    },
+  });
+  const byUrl = new Map(result.items.map((entry) => [entry.url, entry]));
+  assert.equal(byUrl.get("https://ethanwatsup.com/assignment-manager")?.title, "SIMnet Assignment Manager");
+  assert.equal(byUrl.get("https://ethanwatsup.com/assignment-manager")?.kind, "post");
+  assert.equal(byUrl.get("https://x.com/ethanwatsup")?.kind, "tweet");
+  assert.equal(byUrl.get("https://x.com/ethanwatsup/status/2101353815878377649")?.kind, "tweet");
+  assert.match(byUrl.get("https://x.com/ethanwatsup/status/2101353815878377649")?.title ?? "", /Snipsnap/);
+  assert.equal(byUrl.has("https://www.linkedin.com/in/ethanjwatson"), false);
+});
+
+test("a portfolio page yields its case studies and twitter account", () => {
+  const html =
+    '<a href="./about">About</a><a href="./archive">Archive</a><a href="./assignment-manager">Designing</a><a href="./grabbit">Grabbit</a><a href="https://x.com/ethanwatsup">X</a><a href="https://x.com/ethanwatsup/status/1">Post</a>';
+  assert.deepEqual(
+    workLinks(html, "https://ethanwatsup.com").map((link) => link.url),
+    ["https://ethanwatsup.com/assignment-manager", "https://ethanwatsup.com/grabbit"],
+  );
+  assert.deepEqual(socialProfiles(html, "https://ethanwatsup.com"), ["https://x.com/ethanwatsup"]);
+  const posts = postsFromProfile(
+    '<div data-href="/ethanwatsup/status/99"><div dir="auto">Sep 19</div><div dir="auto">Finally shipped the zoom tool.</div></div>',
+    "https://x.com/ethanwatsup",
+  );
+  assert.equal(posts[0]?.url, "https://x.com/ethanwatsup/status/99");
+  assert.equal(posts[0]?.title, "Finally shipped the zoom tool.");
+});
+
 test("a community profile is one paragraph drawn from the page", async () => {
   const community = { ...baseCommunity(), description: "Personal sites of interface designers." };
   const blocks: Block[] = [
@@ -443,7 +509,7 @@ test("google search uses brave when duckduckgo asks for a challenge", async () =
     }
     if (url.includes("search.brave.com")) {
       return new Response(
-        '<div class="result-content"><a href="https://rauno.me/"><div class="title search-snippet-title">Rauno Freiberg</div></a><div class="generic-snippet"><div class="content line-clamp-dynamic">Make it fast.</div></div></div><div class="result-content"><a href="https://x.com/raunofreiberg"><div class="title search-snippet-title">Rauno on X</div></a></div>',
+        '<div class="result-content"><a href="https://rauno.me/"><div class="title search-snippet-title">Rauno Freiberg</div></a><div class="generic-snippet"><div class="content line-clamp-dynamic">Make it fast.</div></div></div><div class="result-content"><a href="https://www.linkedin.com/in/rauno"><div class="title search-snippet-title">Rauno on LinkedIn</div></a></div><div class="result-content"><a href="https://x.com/raunofreiberg"><div class="title search-snippet-title">Rauno on X</div></a></div>',
         { status: 200, headers: { "content-type": "text/html" } },
       );
     }
@@ -460,8 +526,7 @@ test("google search uses brave when duckduckgo asks for a challenge", async () =
     limit: 3,
     fetchImpl,
   });
-  assert.equal(result.hits.length, 1);
-  assert.equal(result.hits[0]?.url, "https://rauno.me");
+  assert.deepEqual(result.hits.map((hit) => hit.url), ["https://rauno.me", "https://x.com/raunofreiberg"]);
   assert.equal(result.hits[0]?.title, "Rauno Freiberg");
   assert.equal(calls.some((url) => url.includes("search.brave.com/search") && url.includes("q=rauno.me")), true);
 });
@@ -473,6 +538,10 @@ test("a similar-page search looks up the site, and a community search keeps the 
     "Interface craft on personal sites rauno.me emilkowal.ski",
   );
   assert.equal(htmlSearchQuery("Ethan Watson"), "Ethan Watson");
+  assert.equal(
+    htmlSearchQuery('Name: "Ethan Watson"\nCommunity profile: Direct archive of case studies and posts\nPage:\nhttps://ethanwatsup.com'),
+    "Ethan Watson ethanwatsup.com",
+  );
 });
 
 test("brave results keep the linked page and its snippet", () => {
@@ -626,3 +695,59 @@ function item(
     price: null,
   };
 }
+
+test("page order pins three and puts new info under them", () => {
+  const first = pageOrder({
+    blocks: [{ id: "b1" }],
+    items: [
+      { id: "i1", foundAt: "2026-10-01T00:00:00.000Z" },
+      { id: "i2", foundAt: "2026-10-02T00:00:00.000Z" },
+    ],
+    layout: null,
+  });
+  assert.deepEqual(first.visual, ["block:b1", "item:i1", "item:i2"]);
+
+  const pinned = pinEntry(first.visual, [], "block:b1");
+  assert.equal(pinned.ok, true);
+  if (!pinned.ok) return;
+  assert.deepEqual(pinned.pinned, ["block:b1"]);
+
+  const next = pageOrder({
+    blocks: [{ id: "b1" }],
+    items: [
+      { id: "i1", foundAt: "2026-10-01T00:00:00.000Z" },
+      { id: "i2", foundAt: "2026-10-02T00:00:00.000Z" },
+      { id: "i3", foundAt: "2026-10-03T00:00:00.000Z" },
+    ],
+    layout: { pinned: pinned.pinned, order: pinned.order },
+  });
+  assert.deepEqual(next.visual, ["block:b1", "item:i3", "item:i1", "item:i2"]);
+
+  const firstPin = pinEntry(["a", "b", "c", "d", "e"], [], "a");
+  const secondPin = firstPin.ok ? pinEntry(firstPin.visual, firstPin.pinned, "b") : firstPin;
+  const three = secondPin.ok ? pinEntry(secondPin.visual, secondPin.pinned, "c") : secondPin;
+  assert.equal(three.ok, true);
+  if (!three.ok) return;
+  const fourth = pinEntry(three.visual, three.pinned, "d");
+  assert.deepEqual(fourth, { ok: false, error: "You can pin three things." });
+
+  const dropped = moveEntry(["block:a", "item:b", "item:c"], ["block:a"], "item:c", 1);
+  assert.deepEqual(dropped.visual, ["block:a", "item:c", "item:b"]);
+  assert.deepEqual(dropped.pinned, ["block:a"]);
+
+  const intoPins = moveEntry(["block:a", "item:b", "item:c"], ["block:a"], "item:c", 0);
+  assert.deepEqual(intoPins.visual, ["item:c", "block:a", "item:b"]);
+  assert.deepEqual(intoPins.pinned, ["item:c", "block:a"]);
+
+  const held = moveEntry(["a", "b", "c", "d", "e"], ["a", "b", "c"], "e", 0);
+  assert.deepEqual(held.visual, ["a", "b", "c", "e", "d"]);
+  assert.deepEqual(held.pinned, ["a", "b", "c"]);
+
+  const released = moveEntry(["a", "b", "c", "d"], ["a", "b"], "a", 3);
+  assert.deepEqual(released.visual, ["b", "c", "d", "a"]);
+  assert.deepEqual(released.pinned, ["b"]);
+
+  const unpinned = unpinEntry(pinned.visual, pinned.pinned, "block:b1");
+  assert.deepEqual(unpinned.pinned, []);
+  assert.equal(unpinned.visual[0], "block:b1");
+});

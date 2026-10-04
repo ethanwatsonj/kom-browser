@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, session, shell, type Session } from "electron";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import Database from "better-sqlite3";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
@@ -51,6 +52,50 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 
 function mainPath(): string {
   return path.join(app.getPath("userData"), "malo.db");
+}
+
+function communityCount(filename: string): number | null {
+  if (!existsSync(filename)) return 0;
+  const db = new Database(filename, { readonly: true, fileMustExist: true });
+  try {
+    const row = db.prepare("SELECT count(*) AS n FROM communities").get() as { n: number } | undefined;
+    return row?.n ?? 0;
+  } catch {
+    return null;
+  } finally {
+    db.close();
+  }
+}
+
+// Earlier names left the library in Malo, then Community.
+function adoptLegacyLibrary() {
+  const current = app.getPath("userData");
+  const currentDb = mainPath();
+  if (communityCount(currentDb) !== 0) return;
+  const sources = ["Malo", "Community"]
+    .map((name) => path.join(app.getPath("appData"), name))
+    .filter((dir) => path.resolve(dir) !== path.resolve(current));
+  const library = [...sources].reverse().find((dir) => (communityCount(path.join(dir, "malo.db")) ?? 0) > 0);
+  if (!library) return;
+  for (const suffix of ["", "-wal", "-shm"]) {
+    const file = `${currentDb}${suffix}`;
+    if (existsSync(file)) unlinkSync(file);
+  }
+  copyFileSync(path.join(library, "malo.db"), currentDb);
+  const secretsFrom = [library, ...sources].find((dir) => existsSync(path.join(dir, "secrets.json")));
+  const currentSecrets = path.join(current, "secrets.json");
+  if (secretsFrom && !existsSync(currentSecrets)) copyFileSync(path.join(secretsFrom, "secrets.json"), currentSecrets);
+  const currentMedia = mediaRoot();
+  mkdirSync(currentMedia, { recursive: true });
+  for (const dir of sources) {
+    const legacyMedia = path.join(dir, "media");
+    if (!existsSync(legacyMedia)) continue;
+    for (const name of readdirSync(legacyMedia)) {
+      const from = path.join(legacyMedia, name);
+      const to = path.join(currentMedia, name);
+      if (!existsSync(to)) copyFileSync(from, to);
+    }
+  }
 }
 
 function windowBackground(): string {
@@ -176,7 +221,7 @@ let wiredSessions: { persist: Session; priv: Session } | null = null;
 
 function frontWindow(): BrowserWindow {
   const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
-  if (!win) throw new Error("Malo has no window open.");
+  if (!win) throw new Error("Kom has no window open.");
   return win;
 }
 
@@ -198,6 +243,7 @@ function feed(communityId: string | null) {
     const ranked = rankItems(visible, feedback, community);
     return ranked.map((item) => ({
       ...item,
+      liked: likedItem(item, feedback),
       communityName: community.name,
       communityType: community.type,
       communityEmoji: community.emoji,
@@ -206,14 +252,27 @@ function feed(communityId: string | null) {
   });
   rows.sort((a, b) => b.score - a.score || b.foundAt.localeCompare(a.foundAt));
   const focus = communityId ? store.community(communityId) : null;
-  const digest =
-    focus?.type === "connecting"
-      ? upcomingEvents(
-          store.items(focus.id).filter((item) => !offThePage(item.url, store.feedback(focus.id), store.blocks(focus.id))),
-          new Date(),
-        )
-      : [];
+  const digest = focus?.type === "connecting" ? digestItems(focus) : [];
   return { items: rows, digest };
+}
+
+function likedItem(item: { id: string; url: string }, feedback: { signal: string; itemId: string | null; url: string }[]): boolean {
+  return feedback.some((entry) => entry.signal === "like" && (entry.itemId === item.id || entry.url === item.url));
+}
+
+function digestItems(focus: Community) {
+  const feedback = store.feedback(focus.id);
+  return upcomingEvents(
+    store.items(focus.id).filter((item) => !offThePage(item.url, feedback, store.blocks(focus.id))),
+    new Date(),
+  ).map((item) => ({
+    ...item,
+    liked: likedItem(item, feedback),
+    communityName: focus.name,
+    communityType: focus.type,
+    communityEmoji: focus.emoji,
+    communityColor: focus.color,
+  }));
 }
 
 function scheduleProfile(communityId: string) {
@@ -255,6 +314,11 @@ async function refreshProfile(communityId: string) {
   if (win && !win.isDestroyed()) win.webContents.send("profile", communityId);
 }
 
+function entryKeys(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((entry): entry is string => typeof entry === "string" && /^(block|item):[\w-]+$/.test(entry)).slice(0, 500);
+}
+
 function requireCommunity(id: string): Community {
   const community = store.community(id);
   if (!community) throw new Error("Community not found.");
@@ -279,11 +343,12 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
-app.setName("Malo");
+app.setName("Kom");
 app.userAgentFallback = app.userAgentFallback.replace(/\sElectron\/\S+/, "");
 
 app.whenReady().then(() => {
   mkdirSync(app.getPath("userData"), { recursive: true });
+  adoptLegacyLibrary();
   mkdirSync(mediaRoot(), { recursive: true });
   protocol.handle("malo-media", (request) => {
     const name = mediaFileName(request.url);
@@ -441,6 +506,24 @@ function registerIpc() {
     if (input.direction !== "up" && input.direction !== "down") throw new Error("Unknown move.");
     return store.moveBlock(input.id, input.direction);
   });
+  ipcMain.handle("layout:get", (_event, communityId: string) => {
+    requireCommunity(communityId);
+    return store.layout(communityId);
+  });
+  ipcMain.handle("layout:save", (_event, input: { communityId?: string; pinned?: unknown; order?: unknown }) => {
+    const communityId = String(input.communityId ?? "");
+    requireCommunity(communityId);
+    const order = entryKeys(input.order);
+    const pinned = entryKeys(input.pinned).filter((key) => order.includes(key)).slice(0, 3);
+    const layout = { pinned, order };
+    store.saveLayout(communityId, layout);
+    const visual = [...pinned, ...order.filter((key) => !pinned.includes(key))];
+    store.orderBlocks(
+      communityId,
+      visual.flatMap((key) => (key.startsWith("block:") ? [key.slice("block:".length)] : [])),
+    );
+    return layout;
+  });
   ipcMain.handle("block:preview", (_event, url: string) => readPagePreview(String(url ?? "")));
   ipcMain.handle("block:pickImage", async () => {
     const choice = await dialog.showOpenDialog(frontWindow(), {
@@ -533,7 +616,7 @@ function registerIpc() {
     const allowed = captureAllowed({ url: input.url, captureEnabled: community.captureEnabled, privateWindow: false });
     if (!allowed.ok) throw new Error(allowed.reason);
     const url = canonicalUrl(input.url);
-    if (!url) throw new Error("That link is not a page Malo can save.");
+    if (!url) throw new Error("That link is not a page Kom can save.");
     const kind = (kindsFor(community.type)[0] ?? "article") as ItemKind;
     store.insertItem({
       id: randomUUID(),
@@ -573,7 +656,7 @@ function registerIpc() {
   });
   ipcMain.handle("file:export", async (_event, id: string) => {
     const community = requireCommunity(id);
-    const choice = await dialog.showSaveDialog(frontWindow(), { defaultPath: `${community.name}.malo.json`, filters: [{ name: "Malo community", extensions: ["json"] }] });
+    const choice = await dialog.showSaveDialog(frontWindow(), { defaultPath: `${community.name}.kommunity.json`, filters: [{ name: "Kom file", extensions: ["json"] }] });
     if (choice.canceled || !choice.filePath) return false;
     writeFileSync(
       choice.filePath,
@@ -588,7 +671,7 @@ function registerIpc() {
     return true;
   });
   ipcMain.handle("file:import", async () => {
-    const choice = await dialog.showOpenDialog(frontWindow(), { filters: [{ name: "Malo community", extensions: ["json"] }], properties: ["openFile"] });
+    const choice = await dialog.showOpenDialog(frontWindow(), { filters: [{ name: "Kom file", extensions: ["json"] }], properties: ["openFile"] });
     const filePath = choice.filePaths[0];
     if (choice.canceled || !filePath) return null;
     const parsed = parseCommunityFile(readFileSync(filePath, "utf8"));

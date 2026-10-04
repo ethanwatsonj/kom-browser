@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type TransitionEvent } from "react";
-import { communityShade, type Community, type CommunityColor } from "@malo/core";
+import { type Community, type CommunityColor } from "@malo/core";
 import { bestCaptureMatch } from "@malo/core";
 import { Plus, Settings as SettingsIcon, Xmark } from "iconoir-react";
 import { toast } from "sonner";
@@ -28,6 +28,7 @@ export function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("keys");
   const [items, setItems] = useState<FeedItem[]>([]);
+  const [feedFor, setFeedFor] = useState<string | null | undefined>(undefined);
   const [digest, setDigest] = useState<FeedItem[]>([]);
   const [tabs, setTabs] = useState<TabState[]>([]);
   const [capture, setCapture] = useState<CaptureOffer | null>(null);
@@ -49,7 +50,7 @@ export function App() {
   const showNewTabRef = useRef<(isPrivate: boolean) => void>(() => undefined);
   const [setupMounted, setSetupMounted] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
-  const [setupEpoch, setSetupEpoch] = useState(0);
+  const [paneDissolved, setPaneDissolved] = useState(false);
 
   const communityTabs = tabs.filter((tab) => tab.communityId === communityId);
   const active = communityTabs.find((tab) => tab.active) ?? null;
@@ -67,6 +68,7 @@ export function App() {
     if (ticket !== feedRequest.current) return;
     setItems(feed.items);
     setDigest(feed.digest);
+    setFeedFor(nextCommunityId);
   }, [communityId]);
   reloadRef.current = () => reload();
 
@@ -139,23 +141,22 @@ export function App() {
     };
   }, [pageOpen, capture, screen]);
 
-  useLayoutEffect(() => {
-    if (!setupMounted || setupIntent.current !== "open") return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setSetupOpen(true);
-      return;
-    }
-    const frame = requestAnimationFrame(() => {
+  useEffect(() => {
+    if (!paneDissolved || setupOpen || setupIntent.current !== "open") return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const timeout = window.setTimeout(() => {
       if (setupIntent.current === "open") setSetupOpen(true);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [setupMounted, setupEpoch]);
+    }, 300);
+    return () => window.clearTimeout(timeout);
+  }, [paneDissolved, setupOpen]);
 
   useEffect(() => {
     if (!setupMounted || setupOpen || setupIntent.current !== "closed") return;
     const timeout = window.setTimeout(() => {
-      if (setupIntent.current === "closed") setSetupMounted(false);
-    }, 720);
+      if (setupIntent.current !== "closed") return;
+      setSetupMounted(false);
+      setPaneDissolved(false);
+    }, 280);
     return () => window.clearTimeout(timeout);
   }, [setupMounted, setupOpen]);
 
@@ -176,12 +177,16 @@ export function App() {
   }
 
   function openSetup() {
+    if (setupIntent.current === "open" && setupMounted) return;
     setupIntent.current = "open";
     setReading(false);
     setHoldPage(false);
     setFindOpen(false);
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const alreadyGone = paneDissolved;
+    setPaneDissolved(true);
     setSetupMounted(true);
-    setSetupEpoch((epoch) => epoch + 1);
+    setSetupOpen(reduce || alreadyGone);
   }
 
   function closeSetup() {
@@ -190,14 +195,22 @@ export function App() {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || !setupOpen) {
       setSetupOpen(false);
       setSetupMounted(false);
+      setPaneDissolved(false);
       return;
     }
     setSetupOpen(false);
   }
 
+  function finishPaneMotion(event: TransitionEvent<HTMLDivElement>) {
+    if (event.target !== event.currentTarget || event.propertyName !== "opacity") return;
+    if (setupIntent.current === "open" && !setupOpen) setSetupOpen(true);
+  }
+
   function finishSetupMotion(event: TransitionEvent<HTMLDivElement>) {
-    if (event.target !== event.currentTarget || event.propertyName !== "transform") return;
-    if (setupIntent.current === "closed") setSetupMounted(false);
+    if (event.target !== event.currentTarget || event.propertyName !== "opacity") return;
+    if (setupIntent.current !== "closed") return;
+    setSetupMounted(false);
+    setPaneDissolved(false);
   }
 
   function showNewTab(isPrivate: boolean) {
@@ -262,12 +275,7 @@ export function App() {
   const spaceColor = screen === "feed" && focus ? focus.color : null;
 
   return (
-    <div
-      data-community-color={spaceColor ?? undefined}
-      data-community-space={spaceColor ?? undefined}
-      className={cn("flex h-svh text-foreground", spaceColor || !showPage ? "bg-background" : "community-page")}
-      style={spaceColor ? { background: communityShade(spaceColor, 100) } : undefined}
-    >
+    <div className={cn("flex h-svh text-foreground", spaceColor || !showPage ? "bg-background" : "community-page")}>
       <aside className="flex w-[72px] shrink-0 flex-col items-center gap-2 pt-12 pb-3">
         <RailButton
           label="My Communities"
@@ -330,16 +338,11 @@ export function App() {
         <div className="relative mr-2 mb-2 flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl">
           <div
             inert={setupMounted ? true : undefined}
-            className={cn(
-              "app-frame flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl border",
-              spaceColor && showPage && "community-page",
-            )}
-            style={spaceColor && showPage ? { background: communityShade(spaceColor, 50) } : undefined}
+            data-dissolved={paneDissolved ? "true" : "false"}
+            onTransitionEnd={finishPaneMotion}
+            className="app-frame pane-swap flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl border"
           >
-          <aside
-            className="flex w-56 shrink-0 flex-col border-r"
-            style={spaceColor ? { background: communityShade(spaceColor, 100) } : undefined}
-          >
+          <aside className="flex w-56 shrink-0 flex-col border-r bg-background">
             {screen === "settings" ? (
               <div className="flex flex-col gap-0.5 px-2 pt-2">
                 {SETTINGS_SECTIONS.map(([id, label]) => (
@@ -419,7 +422,10 @@ export function App() {
               </>
             )}
           </aside>
-          <main className="flex min-h-0 min-w-0 flex-1 bg-transparent">
+          <main
+            data-community-color={spaceColor && showPage ? spaceColor : undefined}
+            className={cn("flex min-h-0 min-w-0 flex-1", spaceColor && showPage ? "community-page" : "bg-transparent")}
+          >
           {pageOpen ? (
             <>
               <div ref={viewportRef} className="min-w-0 flex-1" />
@@ -467,6 +473,7 @@ export function App() {
               }}
               onManage={() => focus && setDetailId(focus.id)}
               onCreate={openSetup}
+              itemsReady={feedFor === focus?.id}
             />
           )}
           </main>
@@ -475,9 +482,7 @@ export function App() {
             <div
               data-open={setupOpen ? "true" : "false"}
               data-community-color={draftColor}
-              data-community-space={draftColor}
               className="app-frame setup-takeover community-page absolute inset-0 z-10 flex min-h-0 flex-col overflow-hidden rounded-xl border"
-              style={{ background: communityShade(draftColor, 50) }}
               onTransitionEnd={finishSetupMotion}
             >
               <SetupView

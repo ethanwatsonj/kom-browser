@@ -47,7 +47,7 @@ export function getSecret(name: SecretName): string | null {
 
 export function setSecret(name: SecretName, value: string) {
   if (!safeStorage.isEncryptionAvailable()) {
-    throw new Error("macOS Keychain is unavailable, so Malo will not store this key.");
+    throw new Error("macOS Keychain is unavailable, so Kom will not store this key.");
   }
   const all = readAll();
   if (!value.trim()) delete all[name];

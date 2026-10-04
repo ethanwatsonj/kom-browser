@@ -24,7 +24,7 @@ export async function readPagePreview(raw: string, fetchImpl: typeof fetch = fet
       credentials: "omit",
       headers: {
         accept: "text/html,text/plain",
-        "user-agent": "Mozilla/5.0 (compatible; Malo/0.1; +https://malo.app)",
+        "user-agent": "Mozilla/5.0 (compatible; Kom/0.1; +https://kommunity.com)",
       },
     });
     const landed = canonicalUrl(response.url || url);

@@ -1,6 +1,18 @@
-import type { Block, BlockKind } from "@malo/core";
-import { Drag, Globe, MediaImage, Plus, Quote, Text } from "iconoir-react";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  PIN_LIMIT,
+  blockKey,
+  itemKey,
+  moveEntry,
+  pageOrder,
+  parseEntryKey,
+  pinEntry,
+  unpinEntry,
+  type Block,
+  type BlockKind,
+  type PageLayout,
+} from "@malo/core";
+import { DotsGrid3x3, Globe, Heart, HeartSolid, MediaImage, Pin, Plus, Quote, Text } from "iconoir-react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -9,15 +21,16 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { malo } from "./api";
 import { LinkPreview } from "./link-preview";
+import type { FeedItem } from "./types";
 
 const plainField =
   "border-transparent bg-transparent px-1 shadow-none focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent";
@@ -31,18 +44,35 @@ const BLOCK_OPTIONS: { kind: BlockKind; label: string; hint: string; icon: typeo
 
 export function PageBlocks({
   communityId,
+  items,
+  itemsReady,
   epoch = 0,
   onOpenUrl,
+  onOpenItem,
+  onLike,
+  onSkip,
 }: {
   communityId: string;
+  items: FeedItem[];
+  itemsReady: boolean;
   epoch?: number;
   onOpenUrl: (url: string) => void;
+  onOpenItem: (item: FeedItem) => void;
+  onLike: (item: FeedItem) => Promise<void>;
+  onSkip: (item: FeedItem) => void;
 }) {
   const [blocks, setBlocks] = useState<Block[] | null>(null);
+  const [layout, setLayout] = useState<PageLayout | null>(null);
+  const [layoutReady, setLayoutReady] = useState(false);
   const [focusId, setFocusId] = useState<string | null>(null);
+  const [dragKey, setDragKey] = useState<string | null>(null);
+  const [overKey, setOverKey] = useState<string | null>(null);
   const tail = useRef(Promise.resolve());
   const listRef = useRef<Block[]>([]);
+  const layoutRef = useRef<PageLayout | null>(null);
   const loadedFor = useRef<string | null>(null);
+  const dragKeyRef = useRef<string | null>(null);
+  const overKeyRef = useRef<string | null>(null);
   const communityRef = useRef(communityId);
   communityRef.current = communityId;
 
@@ -61,17 +91,32 @@ export function PageBlocks({
     return run;
   }
 
+  function remember(next: PageLayout) {
+    if (sameLayout(layoutRef.current, next)) return;
+    layoutRef.current = next;
+    setLayout(next);
+    void malo()
+      .saveLayout({ communityId: communityRef.current, pinned: next.pinned, order: next.order })
+      .catch(fail);
+  }
+
   useEffect(() => {
     let cancelled = false;
     if (loadedFor.current !== communityId) {
       loadedFor.current = communityId;
       listRef.current = [];
+      layoutRef.current = null;
       setBlocks(null);
+      setLayout(null);
+      setLayoutReady(false);
     }
-    void malo()
-      .blocks(communityId)
-      .then((next) => {
-        if (!cancelled) publish(communityId, next);
+    void Promise.all([malo().blocks(communityId), malo().layout(communityId)])
+      .then(([next, saved]) => {
+        if (cancelled || communityRef.current !== communityId) return;
+        layoutRef.current = saved;
+        publish(communityId, next);
+        setLayout(saved);
+        setLayoutReady(true);
       })
       .catch((error: unknown) => {
         if (!cancelled) fail(error);
@@ -80,6 +125,17 @@ export function PageBlocks({
       cancelled = true;
     };
   }, [communityId, epoch]);
+
+  const pageItems = useMemo(
+    () => (itemsReady ? items.filter((item) => item.communityId === communityId) : []),
+    [items, itemsReady, communityId],
+  );
+
+  useEffect(() => {
+    if (!blocks || !layoutReady || !itemsReady) return;
+    const next = pageOrder({ blocks, items: pageItems, layout: layoutRef.current });
+    remember({ pinned: next.pinned, order: next.order });
+  }, [blocks, pageItems, layoutReady, itemsReady]);
 
   useEffect(() => {
     if (!focusId) return;
@@ -105,13 +161,28 @@ export function PageBlocks({
     });
   }
 
-  function insert(kind: BlockKind, afterId: string | null, text = "") {
+  function insert(kind: BlockKind, afterKey: string | null, text = "") {
     return enqueue(async () => {
+      const afterBlock = afterKey ? parseEntryKey(afterKey) : null;
+      const afterId = afterBlock?.kind === "block" ? afterBlock.id : null;
       const saved = await malo().saveBlock({ communityId, kind, text, url: "", title: "", afterId });
       const list = [...listRef.current];
       const after = afterId ? list.findIndex((entry) => entry.id === afterId) : list.length - 1;
       list.splice(after + 1, 0, saved);
       publish(communityId, list);
+      const key = blockKey(saved.id);
+      const current = pageOrder({ blocks: list, items: pageItems, layout: layoutRef.current });
+      const visual = current.visual.filter((entry) => entry !== key);
+      let at = visual.length;
+      if (afterKey) {
+        const index = visual.indexOf(afterKey);
+        if (index >= 0) {
+          const pinCount = current.pinned.filter((entry) => visual.includes(entry)).length;
+          at = current.pinned.includes(afterKey) ? pinCount : index + 1;
+        }
+      }
+      visual.splice(at, 0, key);
+      remember({ pinned: current.pinned.filter((entry) => entry !== key), order: visual });
       setFocusId(saved.id);
     });
   }
@@ -129,14 +200,59 @@ export function PageBlocks({
         communityId,
         listRef.current.filter((entry) => entry.id !== id),
       );
+      const key = blockKey(id);
+      const current = layoutRef.current;
+      if (current) {
+        remember({
+          pinned: current.pinned.filter((entry) => entry !== key),
+          order: current.order.filter((entry) => entry !== key),
+        });
+      }
       if (previous) setFocusId(previous.id);
     });
   }
 
-  function move(id: string, direction: "up" | "down") {
-    return enqueue(async () => {
-      publish(communityId, await malo().moveBlock(id, direction));
-    });
+  function pin(key: string, on: boolean) {
+    const current = pageOrder({ blocks: listRef.current, items: pageItems, layout: layoutRef.current });
+    if (!on) {
+      const next = unpinEntry(current.visual, current.pinned, key);
+      remember({ pinned: next.pinned, order: next.order });
+      return;
+    }
+    const result = pinEntry(current.visual, current.pinned, key);
+    if (!result.ok) {
+      toast.error(result.error);
+      return;
+    }
+    remember({ pinned: result.pinned, order: result.order });
+  }
+
+  function beginDrag(key: string) {
+    dragKeyRef.current = key;
+    overKeyRef.current = key;
+    setDragKey(key);
+    setOverKey(key);
+  }
+
+  function hoverDrag(key: string) {
+    if (!dragKeyRef.current || overKeyRef.current === key) return;
+    overKeyRef.current = key;
+    setOverKey(key);
+  }
+
+  function endDrag() {
+    const from = dragKeyRef.current;
+    const to = overKeyRef.current;
+    dragKeyRef.current = null;
+    overKeyRef.current = null;
+    setDragKey(null);
+    setOverKey(null);
+    if (!from || !to || from === to) return;
+    const current = pageOrder({ blocks: listRef.current, items: pageItems, layout: layoutRef.current });
+    const toIndex = current.visual.indexOf(to);
+    if (toIndex < 0) return;
+    const next = moveEntry(current.visual, current.pinned, from, toIndex);
+    remember({ pinned: next.pinned, order: next.order });
   }
 
   function pick(block: Block) {
@@ -158,12 +274,16 @@ export function PageBlocks({
     });
   }
 
-  if (!blocks) return null;
-  const lastId = blocks.at(-1)?.id ?? null;
+  if (!blocks || !layoutReady || !itemsReady) return null;
+  const arranged = pageOrder({ blocks, items: pageItems, layout });
+  const blockById = new Map(blocks.map((block) => [block.id, block]));
+  const itemById = new Map(pageItems.map((item) => [item.id, item]));
+  const lastKey = arranged.visual.at(-1) ?? null;
+  const pinFull = arranged.pinned.length >= PIN_LIMIT;
 
   return (
-    <div className="flex flex-col gap-1">
-      {blocks.length === 0 ? (
+    <div className="flex flex-col gap-3">
+      {arranged.visual.length === 0 ? (
         <button
           type="button"
           className="px-1 py-2 text-left text-muted-foreground"
@@ -172,53 +292,75 @@ export function PageBlocks({
           Write, or add a link, a clip, or an image
         </button>
       ) : (
-        blocks.map((block, index) => (
-          <BlockRow
-            key={block.id}
-            block={block}
-            isFirst={index === 0}
-            isLast={index === blocks.length - 1}
-            onOpenUrl={onOpenUrl}
-            onCommit={(next) => save(next)}
-            onInsert={(text) => insert("text", block.id, text)}
-            onTurn={(kind, draft) => turn(draft, kind)}
-            onRemove={() => remove(block.id)}
-            onMove={(direction) => move(block.id, direction)}
-            onPick={() => pick(block)}
-            onAdd={(kind) => insert(kind, block.id)}
-          />
-        ))
+        arranged.visual.map((key) => {
+          const parsed = parseEntryKey(key);
+          const shared = {
+            entryKey: key,
+            pinned: arranged.pinned.includes(key),
+            pinFull,
+            dragging: dragKey === key,
+            over: overKey === key && dragKey !== null && dragKey !== key,
+            onDragStart: () => beginDrag(key),
+            onDragOver: hoverDrag,
+            onDragEnd: endDrag,
+            onPin: (on: boolean) => pin(key, on),
+          };
+          if (parsed?.kind === "block") {
+            const block = blockById.get(parsed.id);
+            if (!block) return null;
+            return (
+              <BlockRow
+                key={key}
+                {...shared}
+                block={block}
+                onOpenUrl={onOpenUrl}
+                onCommit={(next) => save(next)}
+                onInsert={(text) => insert("text", key, text)}
+                onTurn={(kind, draft) => turn(draft, kind)}
+                onRemove={() => remove(block.id)}
+                onPick={() => pick(block)}
+              />
+            );
+          }
+          if (parsed?.kind === "item") {
+            const item = itemById.get(parsed.id);
+            if (!item) return null;
+            return <ItemRow key={key} {...shared} item={item} onOpen={() => onOpenItem(item)} onLike={() => onLike(item)} onSkip={() => onSkip(item)} />;
+          }
+          return null;
+        })
       )}
-      <AddMenu labeled onAdd={(kind) => void insert(kind, lastId).catch(fail)} />
+      <AddMenu onAdd={(kind) => void insert(kind, lastKey).catch(fail)} />
     </div>
   );
 }
 
 function BlockRow({
   block,
-  isFirst,
-  isLast,
+  entryKey,
+  pinned,
+  pinFull,
+  dragging,
+  over,
+  onDragStart,
+  onDragOver,
+  onDragEnd,
   onOpenUrl,
   onCommit,
   onInsert,
   onTurn,
   onRemove,
-  onMove,
+  onPin,
   onPick,
-  onAdd,
 }: {
   block: Block;
-  isFirst: boolean;
-  isLast: boolean;
   onOpenUrl: (url: string) => void;
   onCommit: (block: Block) => Promise<Block>;
   onInsert: (text: string) => Promise<void>;
   onTurn: (kind: BlockKind, draft: Block) => Promise<void>;
   onRemove: () => Promise<void>;
-  onMove: (direction: "up" | "down") => Promise<void>;
   onPick: () => Promise<void>;
-  onAdd: (kind: BlockKind) => Promise<void>;
-}) {
+} & EntryChrome) {
   const [text, setText] = useState(block.text);
   const [url, setUrl] = useState(block.url);
   const [title, setTitle] = useState(block.title);
@@ -319,53 +461,36 @@ function BlockRow({
   }
 
   return (
-    <div ref={rowRef} className="group flex">
-      <div className="-ml-8 mr-1 flex w-7 shrink-0 flex-col items-center gap-0.5 pt-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-has-data-[state=open]:opacity-100">
-        <AddMenu onAdd={(kind) => void onAdd(kind).catch(fail)} />
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-xs" aria-label="Block actions">
-              <Drag />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent>
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>Turn into</DropdownMenuLabel>
-              {BLOCK_OPTIONS.map((option) => (
-                <DropdownMenuItem key={option.kind} onSelect={() => void onTurn(option.kind, draft).catch(fail)}>
-                  <option.icon />
-                  {option.label}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuGroup>
-            <DropdownMenuSeparator />
-            <DropdownMenuGroup>
-              <DropdownMenuItem disabled={isFirst} onSelect={() => void onMove("up").catch(fail)}>
-                Move up
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={isLast} onSelect={() => void onMove("down").catch(fail)}>
-                Move down
-              </DropdownMenuItem>
-              {block.kind === "image" ? (
-                <DropdownMenuItem onSelect={() => void onPick().catch(fail)}>Choose image</DropdownMenuItem>
-              ) : null}
-              {block.kind === "website" && block.url ? (
-                <DropdownMenuItem
-                  onSelect={() => {
-                    setEditingLink(true);
-                    setTimeout(() => document.getElementById(`block-field-${block.id}`)?.focus(), 0);
-                  }}
-                >
-                  Edit link
-                </DropdownMenuItem>
-              ) : null}
-              <DropdownMenuItem variant="destructive" onSelect={() => void onRemove().catch(fail)}>
-                Delete
-              </DropdownMenuItem>
-            </DropdownMenuGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
+    <EntryShell
+      rowRef={rowRef}
+      entryKey={entryKey}
+      pinned={pinned}
+      pinFull={pinFull}
+      dragging={dragging}
+      over={over}
+      onDragStart={onDragStart}
+      onDragOver={onDragOver}
+      onDragEnd={onDragEnd}
+      onPin={onPin}
+      menu={
+        <DropdownMenuGroup>
+          <DropdownMenuItem
+            onSelect={() => {
+              if (block.kind === "website") setEditingLink(true);
+              setTimeout(() => document.getElementById(`block-field-${block.id}`)?.focus(), 0);
+            }}
+          >
+            Edit
+          </DropdownMenuItem>
+          {block.kind === "image" ? (
+            <DropdownMenuItem onSelect={() => void onPick().catch(fail)}>Choose image</DropdownMenuItem>
+          ) : null}
+          <DropdownMenuItem variant="destructive" onSelect={() => void onRemove().catch(fail)}>
+            Delete
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+      }
+    >
       <div className="min-w-0 flex-1">
         {block.kind === "text" ? (
           <div>
@@ -528,24 +653,192 @@ function BlockRow({
           </div>
         ) : null}
       </div>
+    </EntryShell>
+  );
+}
+
+type EntryChrome = {
+  entryKey: string;
+  pinned: boolean;
+  pinFull: boolean;
+  dragging: boolean;
+  over: boolean;
+  onDragStart: () => void;
+  onDragOver: (key: string) => void;
+  onDragEnd: () => void;
+  onPin: (on: boolean) => void;
+};
+
+function EntryShell({
+  rowRef,
+  entryKey,
+  pinned,
+  pinFull,
+  dragging,
+  over,
+  onDragStart,
+  onDragOver,
+  onDragEnd,
+  onPin,
+  menu,
+  children,
+}: EntryChrome & {
+  rowRef?: RefObject<HTMLDivElement | null>;
+  menu?: ReactNode;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const drag = useRef<{ y: number; moved: boolean } | null>(null);
+
+  function pointerDown(event: ReactPointerEvent<HTMLButtonElement>) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    drag.current = { y: event.clientY, moved: false };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function pointerMove(event: ReactPointerEvent<HTMLButtonElement>) {
+    const state = drag.current;
+    if (!state) return;
+    if (!state.moved && Math.abs(event.clientY - state.y) < 4) return;
+    if (!state.moved) {
+      state.moved = true;
+      setOpen(false);
+      onDragStart();
+    }
+    const hit = document.elementFromPoint(event.clientX, event.clientY);
+    const key = hit?.closest("[data-entry-key]")?.getAttribute("data-entry-key");
+    if (key) onDragOver(key);
+  }
+
+  function pointerUp() {
+    const state = drag.current;
+    drag.current = null;
+    if (!state) return;
+    if (!state.moved) {
+      setOpen(true);
+      return;
+    }
+    onDragEnd();
+  }
+
+  return (
+    <div
+      ref={rowRef}
+      data-entry-key={entryKey}
+      className={cn("group flex", dragging && "opacity-40", over && "rounded-lg bg-neutral-200/70")}
+    >
+      <div className="relative -ml-8 mr-1 w-7 shrink-0">
+        {pinned ? (
+          <Pin
+            className="pointer-events-none absolute top-1.5 left-1/2 size-3.5 -translate-x-1/2 text-muted-foreground group-hover:opacity-0 group-focus-within:opacity-0 group-has-data-[state=open]:opacity-0"
+            aria-hidden
+          />
+        ) : null}
+        <div className="flex flex-col items-center gap-0.5 pt-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-has-data-[state=open]:opacity-100">
+          <DropdownMenu open={open} onOpenChange={setOpen}>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={pinned ? "Pinned. Drag to reorder" : "Drag to reorder"}
+                className="cursor-grab touch-none active:cursor-grabbing"
+                onPointerDown={pointerDown}
+                onPointerMove={pointerMove}
+                onPointerUp={pointerUp}
+                onPointerCancel={() => {
+                  drag.current = null;
+                  onDragEnd();
+                }}
+              >
+                <DotsGrid3x3 strokeWidth={4} className="size-5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent>
+              {menu}
+              {menu ? <DropdownMenuSeparator /> : null}
+              <DropdownMenuGroup>
+                <DropdownMenuItem disabled={!pinned && pinFull} onSelect={() => onPin(!pinned)}>
+                  {pinned ? "Unpin" : "Pin to top"}
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </div>
+      {children}
     </div>
   );
 }
 
-function AddMenu({ labeled, onAdd }: { labeled?: boolean; onAdd: (kind: BlockKind) => void }) {
+function ItemRow({
+  item,
+  onOpen,
+  onLike,
+  onSkip,
+  ...chrome
+}: EntryChrome & {
+  item: FeedItem;
+  onOpen: () => void;
+  onLike: () => Promise<void>;
+  onSkip: () => void;
+}) {
+  const [liked, setLiked] = useState(item.liked);
+  const when = [item.eventDate, item.venue, item.price].filter(Boolean).join(" · ");
+  return (
+    <EntryShell
+      {...chrome}
+      menu={
+        <DropdownMenuGroup>
+          <DropdownMenuItem variant="destructive" onSelect={onSkip}>
+            Delete
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+      }
+    >
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <LinkPreview url={item.url} title={item.title} description={item.summary} onOpen={onOpen} />
+        {when ? <p className="px-1 text-xs text-muted-foreground">{when}</p> : null}
+        <div className="flex items-center gap-1">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="More like this"
+                aria-pressed={liked}
+                onClick={() => {
+                  if (liked) return;
+                  setLiked(true);
+                  void onLike().catch((error: unknown) => {
+                    setLiked(false);
+                    toast.error(error instanceof Error ? error.message : "Could not save that.");
+                  });
+                }}
+              >
+                {liked ? <HeartSolid className="text-rose-600" /> : <Heart />}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>More like this</TooltipContent>
+          </Tooltip>
+          <Button variant="ghost" size="sm" onClick={onSkip}>
+            Skip
+          </Button>
+        </div>
+      </div>
+    </EntryShell>
+  );
+}
+
+function AddMenu({ onAdd }: { onAdd: (kind: BlockKind) => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        {labeled ? (
-          <Button variant="ghost" size="sm" className="self-start">
-            <Plus data-icon="inline-start" />
-            Add a block
-          </Button>
-        ) : (
-          <Button variant="ghost" size="icon-xs" aria-label="Add a block below">
-            <Plus />
-          </Button>
-        )}
+        <Button variant="ghost" size="sm" className="self-start">
+          <Plus data-icon="inline-start" />
+          Add a block
+        </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent>
         <DropdownMenuGroup>
@@ -568,6 +861,15 @@ function retarget(block: Block, kind: BlockKind): Pick<Block, "kind" | "text" | 
   if (kind === "clip") return { kind, text, url: page, title: block.title };
   if (kind === "website") return { kind, text: "", url: page, title: "" };
   return { kind: "image", text: "", url: block.kind === "image" ? block.url : "", title: block.title };
+}
+
+function sameLayout(layout: PageLayout | null, next: PageLayout): boolean {
+  if (!layout) return false;
+  return sameIds(layout.pinned, next.pinned) && sameIds(layout.order, next.order);
+}
+
+function sameIds(left: string[], right: string[]): boolean {
+  return left.length === right.length && left.every((key, index) => key === right[index]);
 }
 
 function fail(error: unknown) {

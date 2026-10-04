@@ -46,7 +46,7 @@ export function CapturePanel({
     <aside className="flex w-80 shrink-0 flex-col gap-4 border-l p-4">
       <div className="flex flex-col gap-1">
         <p className="text-sm font-medium">Save this page</p>
-        <p className="text-xs text-muted-foreground">Capture is local. Malo stores the link, title, and this note.</p>
+        <p className="text-xs text-muted-foreground">Capture is local. Kom stores the link, title, and this note.</p>
       </div>
       <p className="text-sm">{offer.title}</p>
       <FieldGroup>

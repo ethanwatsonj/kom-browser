@@ -142,6 +142,24 @@ export class Store {
     this.db.delete(suggestionsTable).where(eq(suggestionsTable.communityId, id)).run();
     this.db.delete(runsTable).where(eq(runsTable.communityId, id)).run();
     this.db.delete(communitiesTable).where(eq(communitiesTable.id, id)).run();
+    this.sqlite.prepare("DELETE FROM layouts WHERE community_id = ?").run(id);
+  }
+
+  layout(communityId: string): { pinned: string[]; order: string[] } | null {
+    const row = this.sqlite
+      .prepare("SELECT pinned_json, order_json FROM layouts WHERE community_id = ?")
+      .get(communityId) as { pinned_json: string; order_json: string } | undefined;
+    if (!row) return null;
+    return { pinned: jsonList(row.pinned_json), order: jsonList(row.order_json) };
+  }
+
+  saveLayout(communityId: string, layout: { pinned: string[]; order: string[] }) {
+    this.sqlite
+      .prepare(
+        `INSERT INTO layouts (community_id, pinned_json, order_json) VALUES (?, ?, ?)
+         ON CONFLICT(community_id) DO UPDATE SET pinned_json = excluded.pinned_json, order_json = excluded.order_json`,
+      )
+      .run(communityId, JSON.stringify(layout.pinned), JSON.stringify(layout.order));
   }
 
   blocks(communityId: string): Block[] {
@@ -205,6 +223,16 @@ export class Store {
     if (moved) ids.splice(target, 0, moved);
     this.writePositions(row.communityId, ids);
     return this.blocks(row.communityId);
+  }
+
+  orderBlocks(communityId: string, ids: string[]) {
+    const existing = this.blocks(communityId).map((entry) => entry.id);
+    const have = new Set(existing);
+    const ordered = ids.filter((id) => have.has(id));
+    for (const id of existing) {
+      if (!ordered.includes(id)) ordered.push(id);
+    }
+    this.writePositions(communityId, ordered);
   }
 
   private writePositions(communityId: string, ids: string[]) {

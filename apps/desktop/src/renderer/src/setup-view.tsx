@@ -11,7 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { malo } from "./api";
 import { ColorPicker } from "./color-picker";
-import { EmojiPicker } from "./emoji-picker";
+import { IconMenu } from "./emoji-picker";
 import { CommunityMark } from "./icons";
 import type { ProposedSource } from "./types";
 
@@ -38,6 +38,12 @@ export function SetupView({
   const [sources, setSources] = useState<DraftSource[]>(fromTemplate(template));
   const [capture, setCapture] = useState(false);
   const [busy, setBusy] = useState(false);
+  const displayName = template.type === "people" ? person || name : name;
+
+  function setDisplayName(value: string) {
+    if (template.type === "people") setPerson(value);
+    else setName(value);
+  }
 
   useEffect(() => {
     onColorChange(color);
@@ -137,24 +143,27 @@ export function SetupView({
   return (
     <ScrollArea className="min-h-0 flex-1">
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-8 py-8">
-        <div className="flex items-center gap-4">
-          <CommunityMark emoji={emoji} color={color} className="size-14" emojiClassName="size-8" />
-          <div className="flex flex-col gap-1">
-            <h1 className="text-2xl font-medium tracking-tight">New community</h1>
-            <p className="text-sm text-muted-foreground">One object: a person, or somewhere to go.</p>
-          </div>
+        <div className="flex min-w-0 items-center gap-4">
+          <IconMenu value={emoji} color={color} onChange={setEmoji}>
+            <CommunityMark emoji={emoji} color={color} className="size-14" emojiClassName="size-8" />
+          </IconMenu>
+          <h1 className="min-w-0 flex-1">
+            <Input
+              id="name"
+              aria-label="Name"
+              value={displayName}
+              onChange={(event) => setDisplayName(event.target.value)}
+              placeholder="New community"
+              className="h-auto border-transparent bg-transparent px-0 py-0 font-heading text-2xl tracking-tight shadow-none focus-visible:border-transparent focus-visible:ring-0 md:text-2xl dark:bg-transparent"
+            />
+          </h1>
         </div>
         <ToggleGroup type="single" value={templateId} onValueChange={(value) => value && applyTemplate(value)} spacing={2}>
           <ToggleGroupItem value="person">Person</ToggleGroupItem>
           <ToggleGroupItem value="events">Nearby</ToggleGroupItem>
         </ToggleGroup>
         <FieldGroup>
-          <EmojiPicker value={emoji} color={color} onChange={setEmoji} />
           <ColorPicker value={color} onChange={setColor} />
-          <Field>
-            <FieldLabel htmlFor="name">Name</FieldLabel>
-            <Input id="name" value={template.type === "people" ? person || name : name} onChange={(event) => (template.type === "people" ? setPerson(event.target.value) : setName(event.target.value))} />
-          </Field>
           <Field>
             <FieldLabel htmlFor="community-profile">Skill</FieldLabel>
             <Textarea id="community-profile" value={profile} onChange={(event) => setProfile(event.target.value)} rows={5} placeholder="What this page should look for on the internet." />
