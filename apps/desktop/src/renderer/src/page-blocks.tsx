@@ -55,6 +55,7 @@ export function PageBlocks({
   onSkip,
   dropPreview = null,
   onLoaded,
+  addRequest = null,
 }: {
   communityId: string;
   items: FeedItem[];
@@ -67,6 +68,7 @@ export function PageBlocks({
   onSkip: (item: FeedItem) => void;
   dropPreview?: TabDropPreview | null;
   onLoaded?: () => void;
+  addRequest?: { id: number; communityId: string; kind: BlockKind; view: "page" | "gallery" } | null;
 }) {
   const [blocks, setBlocks] = useState<Block[] | null>(null);
   const [layout, setLayout] = useState<PageLayout | null>(null);
@@ -78,6 +80,7 @@ export function PageBlocks({
   const listRef = useRef<Block[]>([]);
   const layoutRef = useRef<PageLayout | null>(null);
   const loadedFor = useRef<string | null>(null);
+  const seenAdd = useRef<number | null>(null);
   const dragKeyRef = useRef<string | null>(null);
   const overKeyRef = useRef<string | null>(null);
   const onLoadedRef = useRef(onLoaded);
@@ -186,6 +189,14 @@ export function PageBlocks({
       setFocusId(saved.id);
     });
   }
+
+  useEffect(() => {
+    if (!addRequest || addRequest.view !== "page" || addRequest.communityId !== communityId) return;
+    if (!blocks || !layoutReady || !itemsReady) return;
+    if (seenAdd.current === addRequest.id) return;
+    seenAdd.current = addRequest.id;
+    void insertFirst(addRequest.kind).catch(fail);
+  }, [addRequest, communityId, blocks, layoutReady, itemsReady]);
 
   function insert(kind: BlockKind, afterKey: string | null, text = "") {
     return enqueue(async () => {
@@ -315,7 +326,6 @@ export function PageBlocks({
 
   return (
     <div className="flex flex-col gap-3">
-      <AddBlockButton onAdd={(kind) => void insertFirst(kind).catch(fail)} />
       {dropPreview ? <TabDropCard preview={dropPreview} /> : null}
       {arranged.visual.length === 0 ? (
         <button
@@ -988,12 +998,12 @@ export function AddBlockButton({ onAdd }: { onAdd: (kind: BlockKind) => void }) 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className="self-start">
+        <Button variant="ghost" size="sm">
           <Plus data-icon="inline-start" />
           Add a block
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent>
+      <DropdownMenuContent align="end">
         <DropdownMenuGroup>
           {BLOCK_OPTIONS.map((option) => (
             <DropdownMenuItem key={option.kind} onSelect={() => onAdd(option.kind)}>

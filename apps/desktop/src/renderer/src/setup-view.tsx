@@ -7,7 +7,6 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { malo } from "./api";
 import { ColorPicker } from "./color-picker";
 import { IconMenu } from "./emoji-picker";
@@ -22,46 +21,25 @@ export function SetupView({
   onCancel: () => void;
   onColorChange: (color: CommunityColor) => void;
 }) {
-  const [templateId, setTemplateId] = useState("person");
-  const template = TEMPLATES.find((entry) => entry.id === templateId) ?? TEMPLATES[0];
+  const template = TEMPLATES[0];
   const [name, setName] = useState(template.name);
   const [emoji, setEmoji] = useState(template.emoji);
-  const [color, setColor] = useState<CommunityColor>("neutral");
+  const [color, setColor] = useState<CommunityColor>(template.color);
   const [profile, setProfile] = useState(template.description);
-  const [location, setLocation] = useState(template.location ?? "");
-  const [person, setPerson] = useState("");
   const [busy, setBusy] = useState(false);
-  const displayName = template.type === "people" ? person || name : name;
-
-  function setDisplayName(value: string) {
-    if (template.type === "people") setPerson(value);
-    else setName(value);
-  }
 
   useEffect(() => {
     onColorChange(color);
   }, [color, onColorChange]);
 
-  function applyTemplate(id: string) {
-    const next = TEMPLATES.find((entry) => entry.id === id);
-    if (!next) return;
-    setTemplateId(id);
-    setName(next.name);
-    setEmoji(next.emoji);
-    setColor(next.color);
-    onColorChange(next.color);
-    setProfile(next.description);
-    setLocation(next.location ?? "");
-  }
-
   function draft() {
     return {
-      name: name || person || "Untitled",
+      name: name || "Untitled",
       emoji,
       color,
       type: template.type,
       description: profile,
-      location,
+      location: null,
       profileText: template.profileText ?? "",
       taste: {
         about: plainProfile(profile),
@@ -77,7 +55,7 @@ export function SetupView({
     try {
       const community = await malo().saveCommunity({
         ...draft(),
-        name: (name || person).trim(),
+        name: name.trim(),
         schedule: "daily",
         captureEnabled: false,
       });
@@ -103,17 +81,13 @@ export function SetupView({
             <Input
               id="name"
               aria-label="Name"
-              value={displayName}
-              onChange={(event) => setDisplayName(event.target.value)}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
               placeholder="New community"
               className="h-auto border-transparent bg-transparent px-0 py-0 font-heading text-2xl tracking-tight text-neutral-1000 shadow-none placeholder:text-neutral-600 focus-visible:border-transparent focus-visible:ring-0 md:text-2xl dark:bg-transparent"
             />
           </h1>
         </div>
-        <ToggleGroup type="single" value={templateId} onValueChange={(value) => value && applyTemplate(value)} spacing={2}>
-          <ToggleGroupItem value="person">Person</ToggleGroupItem>
-          <ToggleGroupItem value="events">Nearby</ToggleGroupItem>
-        </ToggleGroup>
         <FieldGroup>
           <ColorPicker value={color} onChange={setColor} />
           <Field>
@@ -121,17 +95,11 @@ export function SetupView({
             <Textarea id="community-profile" value={profile} onChange={(event) => setProfile(event.target.value)} rows={5} placeholder="What this page should look for on the internet." />
             <FieldDescription>Refresh uses this to find new pages. You can edit it, and it updates as the page fills in.</FieldDescription>
           </Field>
-          {template.type === "connecting" ? (
-            <Field>
-              <FieldLabel htmlFor="location">Location</FieldLabel>
-              <Input id="location" value={location} onChange={(event) => setLocation(event.target.value)} placeholder="New York" />
-            </Field>
-          ) : null}
         </FieldGroup>
         <div className="flex gap-2">
-          <Button className="bg-neutral-700 text-background hover:bg-neutral-800" disabled={busy || !(name || person).trim()} onClick={() => void create()}>
+          <Button className="bg-neutral-700 text-background hover:bg-neutral-800" disabled={busy || !name.trim()} onClick={() => void create()}>
             {busy ? <Spinner data-icon="inline-start" /> : null}
-            Create and look
+            Form Community
           </Button>
           <Button variant="ghost" onClick={onCancel}>Cancel</Button>
         </div>

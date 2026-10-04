@@ -8,6 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { malo } from "./api";
 import { Wordmark } from "./wordmark";
+import { CommunitiesEmptyPage } from "./feed-view";
 import { KitchenSink } from "./kitchen-sink";
 import type { Settings } from "./types";
 
@@ -18,6 +19,7 @@ export const SETTINGS_SECTIONS = [
   ["browser", "Browser"],
   ["about", "About"],
   ["sink", "Kitchen sink"],
+  ["empty", "My Communities"],
 ] as const;
 
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number][0];
@@ -50,6 +52,14 @@ export function SettingsView({
   async function save(key: string, value: string) {
     const next = await malo().setSetting(key, value);
     onChange(next);
+  }
+
+  if (section === "empty") {
+    return (
+      <ScrollArea className="community-page min-h-0 flex-1" data-community-color="neutral">
+        <CommunitiesEmptyPage onCreate={() => toast("New community")} />
+      </ScrollArea>
+    );
   }
 
   return (
@@ -89,10 +99,6 @@ export function SettingsView({
                 <FieldLabel htmlFor="monthly">Monthly cap (USD)</FieldLabel>
                 <Input id="monthly" defaultValue={settings.monthlyUsd} onBlur={(event) => void save("cost.monthlyUsd", event.target.value)} />
                 <FieldDescription>${settings.spentThisMonth.toFixed(2)} spent this month. Figures for model tokens are estimates.</FieldDescription>
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="home">Default location</FieldLabel>
-                <Input id="home" defaultValue={settings.location} onBlur={(event) => void save("location", event.target.value)} />
               </Field>
             </FieldGroup>
         ) : null}

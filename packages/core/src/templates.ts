@@ -21,46 +21,25 @@ export type CommunityTemplate = {
   sources: TemplateSource[];
 };
 
-const personProfile =
-  "This community follows public work from one person: posts, releases, talks, and interviews. It keeps their own site, newsletter, and release notes, and leaves out other people who only share a similar name.";
-
-const eventsProfile =
-  "This community looks for things to go to nearby: dated events with a venue and a link. Online-only webinars stay out unless the profile asks for them.";
+const communityProfileText =
+  "This community looks for public pages that belong here. It keeps the work, writing, and links that match what it is about, and leaves out unrelated pages.";
 
 export const TEMPLATES: CommunityTemplate[] = [
   {
-    id: "person",
-    type: "people",
+    id: "community",
+    type: "project",
     name: "",
-    emoji: "🧑",
-    color: "grape",
-    description: personProfile,
+    emoji: "✨",
+    color: "neutral",
+    description: communityProfileText,
     taste: {
-      about: personProfile,
-      include: ["Their own site, newsletter, and release notes"],
-      exclude: ["Name collisions and other people with a similar name"],
+      about: communityProfileText,
+      include: [],
+      exclude: [],
       examples: [],
     },
     schedule: "daily",
     location: null,
-    profileText: null,
-    sources: [],
-  },
-  {
-    id: "events",
-    type: "connecting",
-    name: "",
-    emoji: "📍",
-    color: "pool",
-    description: eventsProfile,
-    taste: {
-      about: eventsProfile,
-      include: ["Dated events with a venue and a link"],
-      exclude: ["Online-only webinars unless the profile asks for them"],
-      examples: [],
-    },
-    schedule: "daily",
-    location: "",
     profileText: null,
     sources: [],
   },

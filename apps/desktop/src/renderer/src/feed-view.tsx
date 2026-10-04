@@ -1,13 +1,14 @@
-import type { Community } from "@malo/core";
+import type { BlockKind, Community } from "@malo/core";
 import { Heart, HeartSolid, Plus, Xmark } from "iconoir-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { malo } from "./api";
-import { PageBlocks } from "./page-blocks";
+import { AddBlockButton, PageBlocks } from "./page-blocks";
 import { CommunitiesMark, CommunityMark } from "./icons";
 import { CommunityPreview } from "./community-preview";
 import { GalleryView } from "./gallery-view";
@@ -54,6 +55,8 @@ export function FeedView({
   onPageLoaded?: () => void;
 }) {
   const [refreshing, setRefreshing] = useState(false);
+  const blockRequestId = useRef(0);
+  const [blockRequest, setBlockRequest] = useState<BlockAddRequest | null>(null);
   const title = community?.name ?? "My Communities";
 
   useEffect(() => {
@@ -76,7 +79,21 @@ export function FeedView({
     void onRefresh().finally(() => setRefreshing(false));
   }
 
+  function addBlock(kind: BlockKind) {
+    if (!community) return;
+    blockRequestId.current += 1;
+    setBlockRequest({ id: blockRequestId.current, communityId: community.id, kind, view });
+  }
+
   const showPreview = !community && communities.length === 0 && items.length === 0;
+
+  if (view === "gallery" && showPreview) {
+    return (
+      <ScrollArea className="min-h-0 flex-1">
+        <CommunitiesEmptyPage onCreate={onCreate} />
+      </ScrollArea>
+    );
+  }
 
   if (view === "gallery") {
     return (
@@ -92,22 +109,12 @@ export function FeedView({
               <h1 className="min-w-0 font-heading text-2xl tracking-tight">{title}</h1>
             </div>
             {community ? (
-              <div className="flex gap-2">
-                <LookForMoreButton refreshing={refreshing} onClick={lookForMore} />
-                <DetailsButton onClick={onManage} />
-              </div>
-            ) : showPreview ? (
-              <Button className="bg-neutral-700 text-background hover:bg-neutral-800" onClick={onCreate}>
-                <Plus data-icon="inline-start" />
-                New community
-              </Button>
+              <CommunityActions refreshing={refreshing} onLook={lookForMore} onDetails={onManage} onAddBlock={addBlock} />
             ) : null}
           </div>
-          {showPreview ? (
-            <CommunityPreview />
-          ) : (
-            <GalleryView
+          <GalleryView
               communityId={community?.id ?? null}
+              addRequest={blockRequest}
               communities={communities}
               items={items}
               itemsReady={itemsReady}
@@ -121,7 +128,6 @@ export function FeedView({
               epoch={pageEpoch}
               onLoaded={onPageLoaded}
             />
-          )}
         </div>
       </ScrollArea>
     );
@@ -140,16 +146,14 @@ export function FeedView({
             <h1 className="min-w-0 font-heading text-2xl tracking-tight">{title}</h1>
           </div>
           {community ? (
-            <div className="flex gap-2">
-              <LookForMoreButton refreshing={refreshing} onClick={lookForMore} />
-              <DetailsButton onClick={onManage} />
-            </div>
+            <CommunityActions refreshing={refreshing} onLook={lookForMore} onDetails={onManage} onAddBlock={addBlock} />
           ) : null}
         </div>
         <div className="flex flex-col gap-6">
           {community ? (
             <PageBlocks
               communityId={community.id}
+              addRequest={blockRequest}
               items={items}
               itemsReady={itemsReady}
               arrivingId={arrivingId}
@@ -200,12 +204,30 @@ export function FeedView({
   );
 }
 
+export function CommunitiesEmptyPage({ onCreate }: { onCreate: () => void }) {
+  return (
+    <div className="px-6 pt-10 pb-10">
+      <div className="flex items-center justify-between gap-4 pb-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <CommunitiesMark className="size-14 rounded-2xl" iconClassName="size-8" />
+          <h1 className="min-w-0 font-heading text-2xl tracking-tight">My Communities</h1>
+        </div>
+        <Button className="bg-neutral-700 text-background hover:bg-neutral-800" onClick={onCreate}>
+          <Plus data-icon="inline-start" />
+          New community
+        </Button>
+      </div>
+      <CommunityPreview />
+    </div>
+  );
+}
+
 function HomeEmpty({ onCreate }: { onCreate: () => void }) {
   return (
     <Empty className="border">
       <EmptyHeader>
         <EmptyTitle>No communities yet</EmptyTitle>
-        <EmptyDescription>A community can be a person, a project, or something nearby.</EmptyDescription>
+        <EmptyDescription>Name a community and say what it should look for.</EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
         <Button className="bg-neutral-700 text-background hover:bg-neutral-800" onClick={onCreate}>
@@ -217,31 +239,45 @@ function HomeEmpty({ onCreate }: { onCreate: () => void }) {
   );
 }
 
-function DetailsButton({ onClick }: { onClick: () => void }) {
+type BlockAddRequest = { id: number; communityId: string; kind: BlockKind; view: CommunityView };
+
+function CommunityActions({
+  refreshing,
+  onLook,
+  onDetails,
+  onAddBlock,
+}: {
+  refreshing: boolean;
+  onLook: () => void;
+  onDetails: () => void;
+  onAddBlock: (kind: BlockKind) => void;
+}) {
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button variant="ghost" size="icon" aria-label="Details" onClick={onClick}>
-          <DetailsDots className="size-4" />
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent>Details</TooltipContent>
-    </Tooltip>
+    <div className="flex items-center gap-2">
+      <AddBlockButton onAdd={onAddBlock} />
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon" aria-label="More">
+            {refreshing ? <NewsDance /> : <DetailsDots className="size-4" />}
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuGroup>
+            <DropdownMenuItem disabled={refreshing} onSelect={onLook}>
+              {refreshing ? <NewsDance inline /> : null}
+              Look for More
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={onDetails}>Details</DropdownMenuItem>
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
   );
 }
 
-function LookForMoreButton({ refreshing, onClick }: { refreshing: boolean; onClick: () => void }) {
+function NewsDance({ inline = false }: { inline?: boolean }) {
   return (
-    <Button variant="ghost" disabled={refreshing} onClick={onClick}>
-      {refreshing ? <NewsDance /> : null}
-      Look for More
-    </Button>
-  );
-}
-
-function NewsDance() {
-  return (
-    <span className="news-dance" data-icon="inline-start" aria-hidden>
+    <span className="news-dance" data-icon={inline ? "inline-start" : undefined} aria-hidden>
       {Array.from({ length: 5 }, (_, i) => (
         <span key={i} className="news-dance-arm">
           <span className="news-dance-slot">

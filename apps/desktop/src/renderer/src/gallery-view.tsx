@@ -18,7 +18,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { malo } from "./api";
 import { LinkPreview, linkPreviewUrl } from "./link-preview";
-import { AddBlockButton } from "./page-blocks";
 import type { FeedItem, TabDropPreview } from "./types";
 
 type Tile =
@@ -53,6 +52,7 @@ export function GalleryView({
   dropPreview = null,
   epoch = 0,
   onLoaded,
+  addRequest = null,
 }: {
   communityId: string | null;
   communities: Community[];
@@ -67,6 +67,7 @@ export function GalleryView({
   dropPreview?: TabDropPreview | null;
   epoch?: number;
   onLoaded?: () => void;
+  addRequest?: { id: number; communityId: string; kind: BlockKind; view: "page" | "gallery" } | null;
 }) {
   const [pages, setPages] = useState<LoadedPage[] | null>(null);
   const [draft, setDraft] = useState<BlockKind | null>(null);
@@ -75,6 +76,14 @@ export function GalleryView({
   const loadGen = useRef(0);
   const onLoadedRef = useRef(onLoaded);
   onLoadedRef.current = onLoaded;
+  const seenAdd = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!addRequest || addRequest.view !== "gallery" || addRequest.communityId !== communityId) return;
+    if (seenAdd.current === addRequest.id) return;
+    seenAdd.current = addRequest.id;
+    setDraft(addRequest.kind);
+  }, [addRequest, communityId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -178,19 +187,14 @@ export function GalleryView({
     });
   }
 
-  const addBar = communityId ? (
-    <div className="flex flex-col gap-3 pb-2">
-      <div className="-ml-1.5 w-fit">
-        <AddBlockButton onAdd={setDraft} />
-      </div>
-      {draft ? (
-        <BlockDraft
-          key={draft}
-          kind={draft}
-          onCancel={() => setDraft(null)}
-          onCommit={commitDraft}
-        />
-      ) : null}
+  const addBar = draft ? (
+    <div className="pb-2">
+      <BlockDraft
+        key={draft}
+        kind={draft}
+        onCancel={() => setDraft(null)}
+        onCommit={commitDraft}
+      />
     </div>
   ) : null;
 
