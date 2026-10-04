@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 
 export type TabState = {
   id: string;
+  communityId: string | null;
   title: string;
   url: string;
   private: boolean;
@@ -23,6 +24,7 @@ export type CaptureOffer = {
 
 type Tab = {
   id: string;
+  communityId: string | null;
   view: WebContentsView | null;
   title: string;
   url: string;
@@ -33,9 +35,12 @@ type Tab = {
 
 export class Browser {
   private tabs: Tab[] = [];
+  private communityId: string | null = null;
   private activeId = "";
+  private activeByCommunity = new Map<string, string>();
   private bounds = { x: 0, y: 0, width: 0, height: 0 };
   private captureEnabled = false;
+  private captureGeneration = 0;
 
   constructor(
     private readonly win: BrowserWindow,
@@ -57,14 +62,19 @@ export class Browser {
   snapshot(): TabState[] {
     return this.tabs.map((tab) => ({
       id: tab.id,
+      communityId: tab.communityId,
       title: tab.title || "New tab",
       url: tab.url,
       private: tab.private,
       loading: tab.loading,
-      active: tab.id === this.activeId,
+      active: tab.id === this.activeFor(tab.communityId),
       canGoBack: tab.view?.webContents.navigationHistory.canGoBack() ?? false,
       canGoForward: tab.view?.webContents.navigationHistory.canGoForward() ?? false,
     }));
+  }
+
+  activeTab(): TabState | null {
+    return this.snapshot().find((tab) => tab.id === this.activeId) ?? null;
   }
 
   publish() {
@@ -72,9 +82,18 @@ export class Browser {
     this.place();
   }
 
-  openBlank(isPrivate = false): string {
+  setCommunity(id: string | null) {
+    this.communityId = id;
+    this.activeId = this.activeFor(id);
+    this.publish();
+    void this.offerCapture();
+  }
+
+  openBlank(isPrivate = false, communityId?: string | null, focus = true): string {
+    const owner = communityId === undefined ? this.communityId : communityId;
     const tab: Tab = {
       id: randomUUID(),
+      communityId: owner,
       view: null,
       title: "New tab",
       url: "",
@@ -83,8 +102,12 @@ export class Browser {
       origin: null,
     };
     this.tabs.push(tab);
-    this.activeId = tab.id;
-    this.hooks.onCapture(null);
+    this.activeByCommunity.set(this.key(owner), tab.id);
+    if (focus) {
+      this.communityId = owner;
+      this.activeId = tab.id;
+      this.hooks.onCapture(null);
+    }
     this.publish();
     return tab.id;
   }
@@ -93,19 +116,48 @@ export class Browser {
     const tab = this.tabs.find((entry) => entry.id === id);
     if (!tab) return;
     this.finishDwell(tab, "");
-    if (tab.view) {
-      this.win.contentView.removeChildView(tab.view);
-      tab.view.webContents.close();
-    }
+    this.destroy(tab);
     this.tabs = this.tabs.filter((entry) => entry.id !== id);
-    if (this.activeId === id) this.activeId = this.tabs.at(-1)?.id ?? "";
-    if (this.tabs.length === 0) this.openBlank(false);
-    else this.publish();
+    const remaining = this.group(tab.communityId);
+    if (remaining.length === 0) {
+      this.activeByCommunity.delete(this.key(tab.communityId));
+      if (this.same(tab.communityId, this.communityId)) {
+        this.activeId = "";
+        this.hooks.onCapture(null);
+      } else if (this.activeId === id) {
+        this.activeId = "";
+      }
+      this.publish();
+      return;
+    }
+    const remembered = this.activeByCommunity.get(this.key(tab.communityId));
+    if (remembered === id || !remaining.some((entry) => entry.id === remembered)) {
+      this.activeByCommunity.set(this.key(tab.communityId), remaining.at(-1)!.id);
+    }
+    if (this.same(tab.communityId, this.communityId)) this.activeId = this.activeFor(this.communityId);
+    this.publish();
+  }
+
+  closeCommunity(id: string) {
+    for (const tab of this.group(id)) {
+      this.finishDwell(tab, "");
+      this.destroy(tab);
+    }
+    this.tabs = this.tabs.filter((tab) => !this.same(tab.communityId, id));
+    this.activeByCommunity.delete(this.key(id));
+    if (this.same(this.communityId, id)) {
+      this.activeId = "";
+      this.hooks.onCapture(null);
+    }
+    this.publish();
   }
 
   activate(id: string) {
-    if (!this.tabs.some((tab) => tab.id === id)) return;
-    this.activeId = id;
+    const tab = this.tabs.find((entry) => entry.id === id);
+    if (!tab) return;
+    this.communityId = tab.communityId;
+    this.activeByCommunity.set(this.key(tab.communityId), tab.id);
+    this.activeId = tab.id;
     this.publish();
     void this.offerCapture();
   }
@@ -115,7 +167,8 @@ export class Browser {
     if (!tab) return;
     const url = normalizeAddress(address);
     if (!url || !/^https?:/i.test(url)) return;
-    this.activeId = tab.id;
+    this.activeByCommunity.set(this.key(tab.communityId), tab.id);
+    if (this.same(tab.communityId, this.communityId)) this.activeId = tab.id;
     this.finishDwell(tab, url);
     const view = this.ensureView(tab);
     tab.url = url;
@@ -156,6 +209,31 @@ export class Browser {
     this.place();
   }
 
+  private key(id: string | null): string {
+    return id ?? "";
+  }
+
+  private same(a: string | null, b: string | null): boolean {
+    return a === b;
+  }
+
+  private group(id: string | null): Tab[] {
+    return this.tabs.filter((tab) => tab.communityId === id);
+  }
+
+  private activeFor(id: string | null): string {
+    const stored = this.activeByCommunity.get(this.key(id)) ?? "";
+    const tabs = this.group(id);
+    if (tabs.some((tab) => tab.id === stored)) return stored;
+    return tabs.at(-1)?.id ?? "";
+  }
+
+  private destroy(tab: Tab) {
+    if (!tab.view) return;
+    this.win.contentView.removeChildView(tab.view);
+    tab.view.webContents.close();
+  }
+
   private view(id: string) {
     return this.tabs.find((tab) => tab.id === id)?.view ?? null;
   }
@@ -171,7 +249,9 @@ export class Browser {
       },
     });
     view.webContents.setWindowOpenHandler(({ url }) => {
-      void this.navigate(this.openBlank(tab.private), url);
+      const focus = tab.communityId === this.communityId;
+      const opened = this.openBlank(tab.private, tab.communityId, focus);
+      void this.navigate(opened, url);
       return { action: "deny" };
     });
     view.webContents.on("before-input-event", (event, input) => {
@@ -210,7 +290,7 @@ export class Browser {
   private place() {
     for (const tab of this.tabs) {
       if (!tab.view) continue;
-      const visible = tab.id === this.activeId && this.bounds.width > 8 && this.bounds.height > 8 && tab.url !== "";
+      const visible = tab.id === this.activeId && tab.communityId === this.communityId && this.bounds.width > 8 && this.bounds.height > 8 && tab.url !== "";
       tab.view.setVisible(visible);
       if (visible) tab.view.setBounds(this.bounds);
     }
@@ -225,8 +305,9 @@ export class Browser {
   }
 
   private async offerCapture() {
+    const generation = ++this.captureGeneration;
     const tab = this.tabs.find((entry) => entry.id === this.activeId);
-    if (!tab || !tab.view || !tab.url || tab.private || !this.captureEnabled || isSensitiveUrl(tab.url)) {
+    if (!tab || !tab.view || !tab.url || tab.private || !this.captureEnabled || isSensitiveUrl(tab.url) || tab.communityId !== this.communityId) {
       this.hooks.onCapture(null);
       return;
     }
@@ -240,6 +321,7 @@ export class Browser {
     } catch {
       description = "";
     }
+    if (generation !== this.captureGeneration) return;
     this.hooks.onCapture({
       url: tab.url,
       title: tab.title,

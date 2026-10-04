@@ -1,8 +1,9 @@
 import Database from "better-sqlite3";
-import { desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import {
   MIGRATION_SQL,
+  blocksTable,
   communitiesTable,
   downloadsTable,
   feedbackTable,
@@ -12,7 +13,10 @@ import {
   settingsTable,
   sourcesTable,
   suggestionsTable,
+  communityColor,
   defaultEmoji,
+  type Block,
+  type BlockKind,
   type Community,
   type CommunityType,
   type Feedback,
@@ -65,13 +69,15 @@ export class Store {
     if (!columns.some((column) => column.name === "emoji")) {
       this.sqlite.exec("ALTER TABLE communities ADD COLUMN emoji TEXT NOT NULL DEFAULT ''");
     }
+    if (!columns.some((column) => column.name === "color")) {
+      this.sqlite.exec("ALTER TABLE communities ADD COLUMN color TEXT NOT NULL DEFAULT 'neutral'");
+    }
     this.db = drizzle(this.sqlite);
     this.ensure("cost.perRunUsd", "2");
     this.ensure("cost.monthlyUsd", "20");
     this.ensure("location", "");
     this.ensure("model.provider", "anthropic");
     this.ensure("model.name", "");
-    this.ensure("search.provider", "exa");
   }
 
   private ensure(key: string, value: string) {
@@ -106,6 +112,7 @@ export class Store {
       id: community.id,
       name: community.name,
       emoji: community.emoji,
+      color: community.color,
       type: community.type,
       description: community.description,
       tasteAbout: community.taste.about,
@@ -128,12 +135,85 @@ export class Store {
   }
 
   deleteCommunity(id: string) {
+    this.db.delete(blocksTable).where(eq(blocksTable.communityId, id)).run();
     this.db.delete(feedbackTable).where(eq(feedbackTable.communityId, id)).run();
     this.db.delete(itemsTable).where(eq(itemsTable.communityId, id)).run();
     this.db.delete(sourcesTable).where(eq(sourcesTable.communityId, id)).run();
     this.db.delete(suggestionsTable).where(eq(suggestionsTable.communityId, id)).run();
     this.db.delete(runsTable).where(eq(runsTable.communityId, id)).run();
     this.db.delete(communitiesTable).where(eq(communitiesTable.id, id)).run();
+  }
+
+  blocks(communityId: string): Block[] {
+    return this.db
+      .select()
+      .from(blocksTable)
+      .where(eq(blocksTable.communityId, communityId))
+      .orderBy(asc(blocksTable.position))
+      .all()
+      .map(mapBlock);
+  }
+
+  block(id: string): Block | null {
+    const row = this.db.select().from(blocksTable).where(eq(blocksTable.id, id)).get();
+    return row ? mapBlock(row) : null;
+  }
+
+  mediaInUse(url: string): boolean {
+    if (!url) return false;
+    return Boolean(this.db.select().from(blocksTable).where(eq(blocksTable.url, url)).get());
+  }
+
+  insertBlock(block: Block, afterId: string | null): Block {
+    const list = this.blocks(block.communityId);
+    const index = afterId ? list.findIndex((entry) => entry.id === afterId) : -1;
+    const at = index === -1 ? list.length : index + 1;
+    this.db.insert(blocksTable).values(blockRow(block, at)).run();
+    const ids = list.map((entry) => entry.id);
+    ids.splice(at, 0, block.id);
+    this.writePositions(block.communityId, ids);
+    return { ...block, position: at };
+  }
+
+  updateBlock(block: Block) {
+    this.db
+      .update(blocksTable)
+      .set({ kind: block.kind, body: block.text, url: block.url, title: block.title })
+      .where(eq(blocksTable.id, block.id))
+      .run();
+  }
+
+  deleteBlock(id: string) {
+    const row = this.block(id);
+    if (!row) return;
+    this.db.delete(blocksTable).where(eq(blocksTable.id, id)).run();
+    this.writePositions(
+      row.communityId,
+      this.blocks(row.communityId).map((entry) => entry.id),
+    );
+  }
+
+  moveBlock(id: string, direction: "up" | "down"): Block[] {
+    const row = this.block(id);
+    if (!row) return [];
+    const list = this.blocks(row.communityId);
+    const index = list.findIndex((entry) => entry.id === id);
+    const target = direction === "up" ? index - 1 : index + 1;
+    if (index < 0 || target < 0 || target >= list.length) return list;
+    const ids = list.map((entry) => entry.id);
+    const [moved] = ids.splice(index, 1);
+    if (moved) ids.splice(target, 0, moved);
+    this.writePositions(row.communityId, ids);
+    return this.blocks(row.communityId);
+  }
+
+  private writePositions(communityId: string, ids: string[]) {
+    const update = this.sqlite.prepare("UPDATE blocks SET position = ? WHERE id = ? AND community_id = ?");
+    this.sqlite.transaction((ordered: string[]) => {
+      for (let position = 0; position < ordered.length; position += 1) {
+        update.run(position, ordered[position], communityId);
+      }
+    })(ids);
   }
 
   sources(communityId?: string): Source[] {
@@ -162,6 +242,10 @@ export class Store {
 
   deleteSource(id: string) {
     this.db.delete(sourcesTable).where(eq(sourcesTable.id, id)).run();
+  }
+
+  deleteItemsBySource(communityId: string, sourceId: string) {
+    this.db.delete(itemsTable).where(and(eq(itemsTable.communityId, communityId), eq(itemsTable.sourceId, sourceId))).run();
   }
 
   items(communityId?: string): Item[] {
@@ -201,6 +285,13 @@ export class Store {
       dwellMs: entry.dwellMs,
       createdAt: entry.createdAt,
     }).run();
+  }
+
+  clearSkips(communityId: string) {
+    this.db
+      .delete(feedbackTable)
+      .where(and(eq(feedbackTable.communityId, communityId), eq(feedbackTable.signal, "skip")))
+      .run();
   }
 
   suggestions(communityId: string): Suggestion[] {
@@ -282,6 +373,31 @@ export class Store {
   }
 }
 
+function mapBlock(row: typeof blocksTable.$inferSelect): Block {
+  const kind: BlockKind = row.kind === "image" || row.kind === "website" || row.kind === "clip" ? row.kind : "text";
+  return {
+    id: row.id,
+    communityId: row.communityId,
+    position: row.position,
+    kind,
+    text: row.body,
+    url: row.url,
+    title: row.title,
+  };
+}
+
+function blockRow(block: Block, position: number) {
+  return {
+    id: block.id,
+    communityId: block.communityId,
+    position,
+    kind: block.kind,
+    body: block.text,
+    url: block.url,
+    title: block.title,
+  };
+}
+
 function mapCommunity(row: typeof communitiesTable.$inferSelect): Community {
   const taste: TasteProfile = {
     about: row.tasteAbout,
@@ -293,6 +409,7 @@ function mapCommunity(row: typeof communitiesTable.$inferSelect): Community {
     id: row.id,
     name: row.name,
     emoji: row.emoji || defaultEmoji(row.type as CommunityType),
+    color: communityColor(row.color),
     type: row.type as CommunityType,
     description: row.description,
     taste,

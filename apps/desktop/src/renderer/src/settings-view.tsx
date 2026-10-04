@@ -4,26 +4,35 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
 import { malo } from "./api";
+import { KitchenSink } from "./kitchen-sink";
 import type { Settings } from "./types";
+
+export const SETTINGS_SECTIONS = [
+  ["keys", "Keys"],
+  ["caps", "Caps"],
+  ["browser", "Browser"],
+  ["about", "About"],
+  ["sink", "Kitchen sink"],
+] as const;
+
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number][0];
 
 const SECRET_FIELDS = [
   ["anthropic", "Anthropic"],
-  ["openai", "OpenAI"],
-  ["exa", "Exa"],
-  ["brave", "Brave Search"],
-  ["ticketmaster", "Ticketmaster"],
-  ["songkick", "Songkick"],
-  ["bandsintown", "Bandsintown app id"],
+  ["openai", "ChatGPT"],
+  ["google", "Google"],
 ] as const;
 
 export function SettingsView({
   settings,
+  section,
   onChange,
   onImport,
 }: {
   settings: Settings;
+  section: SettingsSection;
   onChange: (settings: Settings) => void;
   onImport: (id: string) => Promise<void>;
 }) {
@@ -42,19 +51,14 @@ export function SettingsView({
 
   return (
     <ScrollArea className="min-h-0 flex-1">
-      <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-8 py-8">
+      <div className={cn("mx-auto flex w-full flex-col gap-6 px-8 py-8", section === "sink" ? "max-w-4xl" : "max-w-2xl")}>
         <div className="flex flex-col gap-1">
-          <h1 className="text-2xl font-medium tracking-tight">Settings</h1>
-          <p className="text-sm text-muted-foreground">Keys stay in the macOS Keychain. Pages never see them.</p>
+          <h1 className="text-2xl font-medium tracking-tight">{SETTINGS_SECTIONS.find(([id]) => id === section)?.[1]}</h1>
+          {section === "keys" ? (
+            <p className="text-sm text-muted-foreground">Bring your own key for Anthropic, ChatGPT, or Google. Keys stay in the macOS Keychain.</p>
+          ) : null}
         </div>
-        <Tabs defaultValue="keys">
-          <TabsList>
-            <TabsTrigger value="keys">Keys</TabsTrigger>
-            <TabsTrigger value="caps">Caps</TabsTrigger>
-            <TabsTrigger value="browser">Browser</TabsTrigger>
-            <TabsTrigger value="about">About</TabsTrigger>
-          </TabsList>
-          <TabsContent value="keys" className="pt-4">
+        {section === "keys" ? (
             <FieldGroup>
               {SECRET_FIELDS.map(([name, label]) => (
                 <SecretField
@@ -68,11 +72,11 @@ export function SettingsView({
               <Field>
                 <FieldLabel htmlFor="model">Model name</FieldLabel>
                 <Input id="model" defaultValue={settings.modelName} placeholder="claude-haiku-4-5 or gpt-4o-mini" onBlur={(event) => void save("model.name", event.target.value)} />
-                <FieldDescription>Leave blank for the default small model. Anthropic is used when that key is set.</FieldDescription>
+                <FieldDescription>Leave blank to use the default small model for whichever key is saved.</FieldDescription>
               </Field>
             </FieldGroup>
-          </TabsContent>
-          <TabsContent value="caps" className="pt-4">
+        ) : null}
+        {section === "caps" ? (
             <FieldGroup>
               <Field>
                 <FieldLabel htmlFor="per-run">Per-run cap (USD)</FieldLabel>
@@ -88,8 +92,9 @@ export function SettingsView({
                 <Input id="home" defaultValue={settings.location} onBlur={(event) => void save("location", event.target.value)} />
               </Field>
             </FieldGroup>
-          </TabsContent>
-          <TabsContent value="browser" className="flex flex-col gap-4 pt-4">
+        ) : null}
+        {section === "browser" ? (
+          <div className="flex flex-col gap-4">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-medium">History</h2>
               <Button variant="outline" size="sm" onClick={() => void malo().clearHistory().then(() => setHistory([]))}>
@@ -118,8 +123,11 @@ export function SettingsView({
             >
               Import a community file
             </Button>
-          </TabsContent>
-          <TabsContent value="about" className="flex flex-col gap-3 pt-4">
+          </div>
+        ) : null}
+        {section === "sink" ? <KitchenSink /> : null}
+        {section === "about" ? (
+          <div className="flex flex-col gap-3">
             <p className="text-sm">Malo {settings.version}. A companion browser for community time, not a Chrome replacement.</p>
             <p className="text-sm text-muted-foreground">
               Chromium security fixes come from Electron. Packaged builds check for an update on launch when a release feed is configured. Until then, install new builds yourself and stay on the current stable Electron.
@@ -127,8 +135,8 @@ export function SettingsView({
             <p className="text-sm text-muted-foreground">
               Shortcuts: Command-T new tab, Command-Shift-N private tab, Command-L address, Command-F find, Command-[ and Command-] back and forward.
             </p>
-          </TabsContent>
-        </Tabs>
+          </div>
+        ) : null}
       </div>
     </ScrollArea>
   );

@@ -1,5 +1,5 @@
 import { clamp, hashString, tokens } from "./text.ts";
-import type { Community, Feedback, Item, ItemKind, TasteProfile } from "./types.ts";
+import type { Block, Community, Feedback, Item, ItemKind, TasteProfile } from "./types.ts";
 
 const DIM = 64;
 
@@ -102,9 +102,15 @@ const KIND_ORDER: ItemKind[] = [
   "tweet",
 ];
 
+export function offThePage(url: string, feedback: Feedback[], blocks: Pick<Block, "kind" | "url">[]): boolean {
+  if (feedback.some((entry) => entry.signal === "skip" && entry.url === url)) return true;
+  return blocks.some((block) => (block.kind === "website" || block.kind === "clip") && block.url === url);
+}
+
 export function rankItems(items: Item[], feedback: Feedback[], community: Pick<Community, "profileText">): Item[] {
   return items
     .map((item) => ({ item, rank: displayScore(item, feedback, community, items) }))
+    .filter((entry) => entry.rank > 0.3)
     .sort((a, b) => {
       if (b.rank !== a.rank) return b.rank - a.rank;
       const kind = KIND_ORDER.indexOf(a.item.kind) - KIND_ORDER.indexOf(b.item.kind);

@@ -4,6 +4,7 @@ export const communitiesTable = sqliteTable("communities", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
   emoji: text("emoji").notNull().default(""),
+  color: text("color").notNull().default("neutral"),
   type: text("type").notNull(),
   description: text("description").notNull().default(""),
   tasteAbout: text("taste_about").notNull().default(""),
@@ -16,6 +17,16 @@ export const communitiesTable = sqliteTable("communities", {
   profileText: text("profile_text"),
   lastRunAt: text("last_run_at"),
   createdAt: text("created_at").notNull(),
+});
+
+export const blocksTable = sqliteTable("blocks", {
+  id: text("id").primaryKey(),
+  communityId: text("community_id").notNull(),
+  position: integer("position").notNull(),
+  kind: text("kind").notNull(),
+  body: text("text").notNull().default(""),
+  url: text("url").notNull().default(""),
+  title: text("title").notNull().default(""),
 });
 
 export const sourcesTable = sqliteTable("sources", {

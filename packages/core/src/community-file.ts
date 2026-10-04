@@ -1,11 +1,15 @@
 import { z } from "zod";
+import { cleanBlock } from "./blocks.ts";
 import { canonicalUrl } from "./canonical.ts";
+import { COMMUNITY_COLORS, isCommunityColor } from "./colors.ts";
 import {
+  BLOCK_KINDS,
   COMMUNITY_TYPES,
   FEEDBACK_SIGNALS,
   ITEM_KINDS,
   SCHEDULES,
   SOURCE_KINDS,
+  type Block,
   type Community,
   type Feedback,
   type Item,
@@ -25,6 +29,7 @@ const fileSchema = z.object({
   community: z.object({
     name: z.string().min(1),
     emoji: z.string().default(""),
+    color: z.preprocess((value) => (isCommunityColor(value) ? value : undefined), z.enum(COMMUNITY_COLORS).optional()),
     type: z.enum(COMMUNITY_TYPES),
     description: z.string(),
     taste: tasteSchema,
@@ -65,6 +70,16 @@ const fileSchema = z.object({
       createdAt: z.string(),
     }),
   ),
+  blocks: z
+    .array(
+      z.object({
+        kind: z.enum(BLOCK_KINDS),
+        text: z.string().default(""),
+        url: z.string().default(""),
+        title: z.string().default(""),
+      }),
+    )
+    .default([]),
 });
 
 export type CommunityFile = z.infer<typeof fileSchema>;
@@ -74,6 +89,7 @@ export function serializeCommunity(input: {
   sources: Source[];
   items: Item[];
   feedback: Feedback[];
+  blocks?: Block[];
 }): string {
   const labels = new Map(input.sources.map((source) => [source.id, source.label]));
   const file: CommunityFile = {
@@ -81,6 +97,7 @@ export function serializeCommunity(input: {
     community: {
       name: input.community.name,
       emoji: input.community.emoji,
+      color: input.community.color,
       type: input.community.type,
       description: input.community.description,
       taste: input.community.taste,
@@ -121,6 +138,10 @@ export function serializeCommunity(input: {
       dwellMs: entry.dwellMs,
       createdAt: entry.createdAt,
     })),
+    blocks: (input.blocks ?? []).flatMap((block) => {
+      const cleaned = cleanBlock(block);
+      return cleaned.ok ? [cleaned.block] : [];
+    }),
   };
   return JSON.stringify(file, null, 2);
 }
@@ -134,7 +155,13 @@ export function parseCommunityFile(raw: string): { ok: true; file: CommunityFile
   }
   const parsed = fileSchema.safeParse(json);
   if (!parsed.success) return { ok: false, error: "That file is not a Malo community." };
-  return { ok: true, file: parsed.data };
+  const blocks = [];
+  for (const block of parsed.data.blocks) {
+    const cleaned = cleanBlock(block);
+    if (!cleaned.ok) return { ok: false, error: cleaned.error };
+    blocks.push(cleaned.block);
+  }
+  return { ok: true, file: { ...parsed.data, blocks } };
 }
 
 export function tasteText(taste: TasteProfile): string {

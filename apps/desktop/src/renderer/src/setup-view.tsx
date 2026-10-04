@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { TEMPLATES, type CommunityTemplate } from "@malo/core";
+import { useEffect, useState } from "react";
+import { plainProfile, TEMPLATES, type CommunityColor, type CommunityTemplate } from "@malo/core";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -10,30 +10,38 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { malo } from "./api";
+import { ColorPicker } from "./color-picker";
 import { EmojiPicker } from "./emoji-picker";
-import { CommunityMark } from "./twemoji";
+import { CommunityMark } from "./icons";
 import type { ProposedSource } from "./types";
 
 type DraftSource = ProposedSource & { selected: boolean; note?: string };
 
-export function SetupView({ onCreated, onCancel }: { onCreated: (id: string) => Promise<void>; onCancel: () => void }) {
-  const [templateId, setTemplateId] = useState("portfolios");
-  const template = TEMPLATES.find((entry) => entry.id === templateId) ?? TEMPLATES[1];
+export function SetupView({
+  onCreated,
+  onCancel,
+  onColorChange,
+}: {
+  onCreated: (id: string) => Promise<void>;
+  onCancel: () => void;
+  onColorChange: (color: CommunityColor) => void;
+}) {
+  const [templateId, setTemplateId] = useState("person");
+  const template = TEMPLATES.find((entry) => entry.id === templateId) ?? TEMPLATES[0];
   const [name, setName] = useState(template.name);
   const [emoji, setEmoji] = useState(template.emoji);
-  const [description, setDescription] = useState(template.description);
-  const [about, setAbout] = useState(template.taste.about);
-  const [include, setInclude] = useState(template.taste.include.join("\n"));
-  const [exclude, setExclude] = useState(template.taste.exclude.join("\n"));
-  const [examples, setExamples] = useState(template.taste.examples.join("\n"));
+  const [color, setColor] = useState<CommunityColor>("neutral");
+  const [profile, setProfile] = useState(template.description);
   const [location, setLocation] = useState(template.location ?? "");
-  const [profile, setProfile] = useState(template.profileText ?? "");
   const [person, setPerson] = useState("");
   const [hints, setHints] = useState("");
-  const [board, setBoard] = useState("");
   const [sources, setSources] = useState<DraftSource[]>(fromTemplate(template));
   const [capture, setCapture] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    onColorChange(color);
+  }, [color, onColorChange]);
 
   function applyTemplate(id: string) {
     const next = TEMPLATES.find((entry) => entry.id === id);
@@ -41,13 +49,10 @@ export function SetupView({ onCreated, onCancel }: { onCreated: (id: string) => 
     setTemplateId(id);
     setName(next.name);
     setEmoji(next.emoji);
-    setDescription(next.description);
-    setAbout(next.taste.about);
-    setInclude(next.taste.include.join("\n"));
-    setExclude(next.taste.exclude.join("\n"));
-    setExamples(next.taste.examples.join("\n"));
+    setColor(next.color);
+    onColorChange(next.color);
+    setProfile(next.description);
     setLocation(next.location ?? "");
-    setProfile(next.profileText ?? "");
     setSources(fromTemplate(next));
   }
 
@@ -55,15 +60,16 @@ export function SetupView({ onCreated, onCancel }: { onCreated: (id: string) => 
     return {
       name: name || person || "Untitled",
       emoji,
+      color,
       type: template.type,
-      description,
+      description: profile,
       location,
-      profileText: profile,
+      profileText: template.profileText ?? "",
       taste: {
-        about,
-        include: lines(include),
-        exclude: lines(exclude),
-        examples: lines(examples),
+        about: plainProfile(profile),
+        include: template.taste.include,
+        exclude: template.taste.exclude,
+        examples: template.taste.examples,
       },
     };
   }
@@ -108,9 +114,6 @@ export function SetupView({ onCreated, onCancel }: { onCreated: (id: string) => 
 
   async function create() {
     const selected = sources.filter((source) => source.selected);
-    if (template.id === "jobs" && board.trim()) {
-      selected.push({ kind: "greenhouse", label: board.trim(), config: { board: board.trim() }, reason: "", selected: true });
-    }
     setBusy(true);
     try {
       const community = await malo().saveCommunity({
@@ -135,59 +138,33 @@ export function SetupView({ onCreated, onCancel }: { onCreated: (id: string) => 
     <ScrollArea className="min-h-0 flex-1">
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-8 py-8">
         <div className="flex items-center gap-4">
-          <CommunityMark emoji={emoji} className="size-14" emojiClassName="size-8" />
+          <CommunityMark emoji={emoji} color={color} className="size-14" emojiClassName="size-8" />
           <div className="flex flex-col gap-1">
             <h1 className="text-2xl font-medium tracking-tight">New community</h1>
-            <p className="text-sm text-muted-foreground">One object: a person, a project, or somewhere to go.</p>
+            <p className="text-sm text-muted-foreground">One object: a person, or somewhere to go.</p>
           </div>
         </div>
         <ToggleGroup type="single" value={templateId} onValueChange={(value) => value && applyTemplate(value)} spacing={2}>
           <ToggleGroupItem value="person">Person</ToggleGroupItem>
-          <ToggleGroupItem value="portfolios">Portfolios</ToggleGroupItem>
-          <ToggleGroupItem value="jobs">Jobs</ToggleGroupItem>
           <ToggleGroupItem value="events">Nearby</ToggleGroupItem>
         </ToggleGroup>
         <FieldGroup>
-          <EmojiPicker value={emoji} onChange={setEmoji} />
+          <EmojiPicker value={emoji} color={color} onChange={setEmoji} />
+          <ColorPicker value={color} onChange={setColor} />
           <Field>
             <FieldLabel htmlFor="name">Name</FieldLabel>
             <Input id="name" value={template.type === "people" ? person || name : name} onChange={(event) => (template.type === "people" ? setPerson(event.target.value) : setName(event.target.value))} />
           </Field>
           <Field>
-            <FieldLabel htmlFor="description">Description</FieldLabel>
-            <Textarea id="description" value={description} onChange={(event) => setDescription(event.target.value)} rows={3} />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="about">What it’s about</FieldLabel>
-            <Textarea id="about" value={about} onChange={(event) => setAbout(event.target.value)} rows={3} />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="include">Include</FieldLabel>
-            <Textarea id="include" value={include} onChange={(event) => setInclude(event.target.value)} rows={3} />
-            <FieldDescription>One rule per line.</FieldDescription>
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="exclude">Exclude</FieldLabel>
-            <Textarea id="exclude" value={exclude} onChange={(event) => setExclude(event.target.value)} rows={3} />
+            <FieldLabel htmlFor="community-profile">Skill</FieldLabel>
+            <Textarea id="community-profile" value={profile} onChange={(event) => setProfile(event.target.value)} rows={5} placeholder="What this page should look for on the internet." />
+            <FieldDescription>Refresh uses this to find new pages. You can edit it, and it updates as the page fills in.</FieldDescription>
           </Field>
           {template.type === "people" ? (
             <Field>
               <FieldLabel htmlFor="hints">Links you already know</FieldLabel>
               <Textarea id="hints" value={hints} onChange={(event) => setHints(event.target.value)} rows={2} />
               <FieldDescription>Confirm the identity before anything is collected. X and LinkedIn stay capture-only.</FieldDescription>
-            </Field>
-          ) : null}
-          {template.type === "project" && template.id === "jobs" ? (
-            <Field>
-              <FieldLabel htmlFor="profile">Your profile</FieldLabel>
-              <Textarea id="profile" value={profile} onChange={(event) => setProfile(event.target.value)} rows={4} />
-              <FieldDescription>Used to rank jobs. A Greenhouse board token can be added below.</FieldDescription>
-            </Field>
-          ) : null}
-          {template.id === "jobs" ? (
-            <Field>
-              <FieldLabel htmlFor="board">Greenhouse board</FieldLabel>
-              <Input id="board" value={board} onChange={(event) => setBoard(event.target.value)} placeholder="vercel" />
             </Field>
           ) : null}
           {template.type === "connecting" ? (
@@ -247,8 +224,4 @@ function fromTemplate(template: CommunityTemplate): DraftSource[] {
     reason: "",
     selected: true,
   }));
-}
-
-function lines(value: string): string[] {
-  return value.split("\n").map((line) => line.trim()).filter(Boolean);
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Community, TasteProfile } from "@malo/core";
+import type { Community } from "@malo/core";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -8,25 +8,26 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { malo } from "./api";
+import { ColorPicker } from "./color-picker";
+import { CommunityProfile } from "./community-profile";
 import { EmojiPicker } from "./emoji-picker";
-import { CommunityMark } from "./twemoji";
+import { CommunityMark } from "./icons";
 import type { CommunityDetail } from "./types";
 
 export function CommunitySheet({
   communityId,
   onClose,
   onChanged,
+  onPaint,
 }: {
   communityId: string | null;
   onClose: () => void;
   onChanged: () => void;
+  onPaint?: (community: Community) => void;
 }) {
   const [detail, setDetail] = useState<CommunityDetail | null>(null);
-  const [rewrite, setRewrite] = useState<TasteProfile | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
@@ -35,16 +36,24 @@ export function CommunitySheet({
       return;
     }
     void malo().community(communityId).then(setDetail);
+    return malo().onProfile((id) => {
+      if (id !== communityId) return;
+      void malo().community(communityId).then(setDetail);
+    });
   }, [communityId]);
 
   if (!communityId) return null;
   const community = detail?.community;
 
   async function save(next: Community) {
-    await malo().saveCommunity(next);
-    onChanged();
-    const fresh = await malo().community(next.id);
-    setDetail(fresh);
+    try {
+      await malo().saveCommunity(next);
+      onChanged();
+      setDetail(await malo().community(next.id));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not save the community.");
+      setDetail(await malo().community(next.id));
+    }
   }
 
   return (
@@ -53,49 +62,50 @@ export function CommunitySheet({
       <SheetContent className="sm:max-w-md">
         <SheetHeader>
           <div className="flex items-center gap-3 pr-8">
-            {community ? <CommunityMark emoji={community.emoji} /> : null}
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <SheetTitle className="truncate">{community?.name ?? "Community"}</SheetTitle>
-              <SheetDescription>Taste, sources, and the run log.</SheetDescription>
-            </div>
+            {community ? <CommunityMark emoji={community.emoji} color={community.color} /> : null}
+            <SheetTitle className="min-w-0 truncate">{community?.name ?? "Community"}</SheetTitle>
           </div>
         </SheetHeader>
         {community && detail ? (
-          <ScrollArea className="min-h-0 flex-1">
-            <div className="flex flex-col gap-5 px-4 pb-6">
-              <FieldGroup>
+          <ScrollArea className="min-h-0 w-full flex-1">
+            <div className="flex w-full min-w-0 flex-col gap-5 px-4 pb-6">
+              <FieldGroup className="min-w-0">
+                <Field>
+                  <FieldLabel htmlFor="community-name">Name</FieldLabel>
+                  <Input
+                    id="community-name"
+                    value={community.name}
+                    onChange={(event) =>
+                      setDetail({ ...detail, community: { ...community, name: event.target.value } })
+                    }
+                    onBlur={(event) => {
+                      const name = event.target.value.trim();
+                      if (!name) {
+                        void malo().community(community.id).then(setDetail);
+                        return;
+                      }
+                      void save({ ...community, name });
+                    }}
+                  />
+                </Field>
                 <EmojiPicker
                   value={community.emoji}
+                  color={community.color}
                   onChange={(emoji) => {
                     const next = { ...community, emoji };
                     setDetail({ ...detail, community: next });
                     void save(next);
                   }}
                 />
-                <Field>
-                  <FieldLabel htmlFor="taste-about">Taste</FieldLabel>
-                  <Textarea
-                    id="taste-about"
-                    value={community.taste.about}
-                    onChange={(event) => setDetail({ ...detail, community: { ...community, taste: { ...community.taste, about: event.target.value } } })}
-                    onBlur={(event) =>
-                      void save({ ...community, taste: { ...community.taste, about: event.target.value } })
-                    }
-                    rows={4}
-                  />
-                </Field>
-                <Field orientation="horizontal">
-                  <Switch
-                    checked={community.captureEnabled}
-                    onCheckedChange={(captureEnabled) => {
-                      const next = { ...community, captureEnabled };
-                      setDetail({ ...detail, community: next });
-                      void save(next);
-                    }}
-                    id="capture-on"
-                  />
-                  <FieldLabel htmlFor="capture-on">Capture while browsing</FieldLabel>
-                </Field>
+                <ColorPicker
+                  value={community.color}
+                  onChange={(color) => {
+                    const next = { ...community, color };
+                    setDetail({ ...detail, community: next });
+                    onPaint?.(next);
+                    void save(next);
+                  }}
+                />
                 <Field>
                   <FieldLabel>Schedule</FieldLabel>
                   <Select
@@ -118,26 +128,23 @@ export function CommunitySheet({
                   </Select>
                 </Field>
               </FieldGroup>
-              <Button
-                variant="outline"
-                onClick={() => {
-                  void malo().rewrite(community.id).then((result) => {
-                    if (result.error) toast.error(result.error);
-                    else setRewrite(result.taste);
-                  });
+              <CommunityProfile
+                key={community.id}
+                community={community}
+                onSaved={() => {
+                  onChanged();
+                  void malo().community(community.id).then(setDetail);
                 }}
-              >
-                Rewrite taste from feedback
-              </Button>
+              />
               <div className="flex flex-col gap-2">
                 <h3 className="text-sm font-medium">Sources</h3>
                 {detail.sources.map((source) => (
-                  <div key={source.id} className="flex items-start justify-between gap-2 rounded-lg border px-3 py-2">
-                    <div className="flex min-w-0 flex-col gap-1">
+                  <div key={source.id} className="flex w-full min-w-0 items-start justify-between gap-2 rounded-lg border px-3 py-2">
+                    <div className="min-w-0">
                       <p className="truncate text-sm">{source.label}</p>
                       <p className="truncate text-xs text-muted-foreground">{source.lastError || source.kind}</p>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex shrink-0 items-center gap-2">
                       <Badge variant={source.health === "working" ? "secondary" : source.health === "degraded" ? "outline" : "destructive"}>
                         {source.health}
                       </Badge>
@@ -184,30 +191,25 @@ export function CommunitySheet({
                   Delete
                 </Button>
               </div>
+              <Button
+                variant="outline"
+                onClick={() =>
+                  void malo()
+                    .clearSkips(community.id)
+                    .then(() => {
+                      onChanged();
+                      toast.success("Skips reset.");
+                    })
+                    .catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Could not reset skips."))
+                }
+              >
+                Reset skips
+              </Button>
             </div>
           </ScrollArea>
         ) : null}
       </SheetContent>
     </Sheet>
-      <Dialog open={Boolean(rewrite)} onOpenChange={(open) => !open && setRewrite(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Rewritten taste</DialogTitle>
-            <DialogDescription>Nothing changes until you keep it.</DialogDescription>
-          </DialogHeader>
-          <p className="text-sm">{rewrite?.about}</p>
-          <DialogFooter>
-            <Button
-              onClick={() => {
-                if (!community || !rewrite) return;
-                void save({ ...community, taste: { ...community.taste, ...rewrite } }).then(() => setRewrite(null));
-              }}
-            >
-              Keep
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
       <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <DialogContent>
           <DialogHeader>
@@ -245,7 +247,7 @@ function AddSource({ communityId, onAdded }: { communityId: string; onAdded: () 
       onSubmit={(event) => {
         event.preventDefault();
         const config =
-          kind === "search" ? { query: value } : kind === "github" ? { repo: value } : kind === "greenhouse" || kind === "ashby" ? { board: value } : kind === "lever" ? { site: value } : kind === "bandsintown" ? { artist: value } : { url: value };
+          kind === "github" ? { repo: value } : kind === "greenhouse" || kind === "ashby" ? { board: value } : kind === "lever" ? { site: value } : { url: value };
         void malo()
           .saveSource({ communityId, kind, label: label || value, config })
           .then(() => {
@@ -264,7 +266,6 @@ function AddSource({ communityId, onAdded }: { communityId: string; onAdded: () 
           <SelectContent>
             <SelectGroup>
               <SelectItem value="rss">RSS</SelectItem>
-              <SelectItem value="search">Search</SelectItem>
               <SelectItem value="github">GitHub</SelectItem>
               <SelectItem value="greenhouse">Greenhouse</SelectItem>
               <SelectItem value="lever">Lever</SelectItem>
@@ -273,7 +274,7 @@ function AddSource({ communityId, onAdded }: { communityId: string; onAdded: () 
             </SelectGroup>
           </SelectContent>
         </Select>
-        <Input value={value} onChange={(event) => setValue(event.target.value)} placeholder="URL, query, or board" aria-label="Source value" />
+        <Input value={value} onChange={(event) => setValue(event.target.value)} placeholder="URL or board" aria-label="Source value" />
       </div>
       <Button type="submit" variant="outline" disabled={!value.trim()}>
         Add source

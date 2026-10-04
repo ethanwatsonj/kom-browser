@@ -2,7 +2,7 @@ import { app, safeStorage } from "electron";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-const NAMES = ["anthropic", "openai", "exa", "brave", "ticketmaster", "songkick", "bandsintown"] as const;
+const NAMES = ["anthropic", "openai", "google"] as const;
 export type SecretName = (typeof NAMES)[number];
 
 export function isSecretName(value: string): value is SecretName {
@@ -30,11 +30,7 @@ export function secretStatus(): Record<SecretName, boolean> {
   return {
     anthropic: Boolean(all.anthropic),
     openai: Boolean(all.openai),
-    exa: Boolean(all.exa),
-    brave: Boolean(all.brave),
-    ticketmaster: Boolean(all.ticketmaster),
-    songkick: Boolean(all.songkick),
-    bandsintown: Boolean(all.bandsintown),
+    google: Boolean(all.google),
   };
 }
 

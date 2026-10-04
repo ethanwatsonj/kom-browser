@@ -1,4 +1,4 @@
-import type { Community } from "@malo/core";
+import type { Block, Community, PagePreview } from "@malo/core";
 import type { CaptureOffer, CommunityDetail, FeedItem, IdentityResult, ProposedSource, RefreshResult, Settings, TabState } from "./types";
 
 type Bridge = {
@@ -7,6 +7,12 @@ type Bridge = {
   community(id: string): Promise<CommunityDetail>;
   saveCommunity(input: unknown): Promise<Community>;
   deleteCommunity(id: string): Promise<void>;
+  blocks(communityId: string): Promise<Block[]>;
+  saveBlock(input: unknown): Promise<Block>;
+  deleteBlock(id: string): Promise<void>;
+  moveBlock(id: string, direction: "up" | "down"): Promise<Block[]>;
+  previewPage(url: string): Promise<PagePreview>;
+  pickImage(): Promise<string | null>;
   saveSource(input: unknown): Promise<void>;
   deleteSource(id: string): Promise<void>;
   acceptSuggestion(id: string): Promise<void>;
@@ -14,8 +20,8 @@ type Bridge = {
   refresh(id: string): Promise<RefreshResult>;
   propose(input: unknown): Promise<{ sources: ProposedSource[]; error: string | null }>;
   identity(name: string, hints: string): Promise<IdentityResult>;
-  rewrite(id: string): Promise<{ taste: Community["taste"] | null; error: string | null }>;
   feedback(input: unknown): Promise<void>;
+  clearSkips(communityId: string): Promise<void>;
   setStatus(id: string, status: string | null): Promise<void>;
   captureAdd(input: unknown): Promise<void>;
   setSetting(key: string, value: string): Promise<Settings>;
@@ -26,7 +32,8 @@ type Bridge = {
   history(): Promise<{ id: string; url: string; title: string; visitedAt: string }[]>;
   clearHistory(): Promise<void>;
   downloads(): Promise<{ id: string; filename: string; path: string | null; state: string; createdAt: string }[]>;
-  newTab(isPrivate?: boolean): Promise<string>;
+  setTabCommunity(communityId: string | null): Promise<void>;
+  newTab(isPrivate?: boolean, communityId?: string | null): Promise<string>;
   closeTab(id: string): Promise<void>;
   activateTab(id: string): Promise<void>;
   navigate(id: string, address: string, itemId?: string): Promise<void>;
@@ -39,6 +46,7 @@ type Bridge = {
   onTabs(callback: (tabs: TabState[]) => void): () => void;
   onFound(callback: (matches: number) => void): () => void;
   onCapture(callback: (offer: CaptureOffer | null) => void): () => void;
+  onProfile(callback: (communityId: string) => void): () => void;
   onShortcut(callback: (action: string) => void): () => void;
 };
 

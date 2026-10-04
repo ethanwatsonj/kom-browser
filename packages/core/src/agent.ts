@@ -4,15 +4,15 @@ import { canonicalUrl, dedupeCandidates } from "./canonical.ts";
 import { discoverFeedUrl, parseFeed } from "./parse-feed.ts";
 import {
   parseAshby,
-  parseBandsintown,
   parseGithubReleases,
   parseGreenhouse,
   parseJsonLd,
   parseLever,
-  parseSongkick,
-  parseTicketmaster,
 } from "./parse-structured.ts";
-import { identityPrompt, proposeSourcesPrompt, rewritePrompt, scoreSystemPrompt, scoreUserPrompt } from "./prompts.ts";
+import { notesFromBlocks } from "./blocks.ts";
+import { communityProfile, plainProfile } from "./profile.ts";
+import { identityPrompt, profilePrompt, proposeSourcesPrompt, scoreSystemPrompt, scoreUserPrompt } from "./prompts.ts";
+import { isBakedSource, isTemplateCommunityName } from "./templates.ts";
 import { isAutomationBlocked, isSensitiveUrl } from "./privacy.ts";
 import { heuristicScore } from "./taste.ts";
 import { clip, parseJsonValue } from "./text.ts";
@@ -21,18 +21,17 @@ import {
   PLATFORMS,
   SOURCE_KINDS,
   kindsFor,
+  type Block,
   type Candidate,
   type Community,
-  type Feedback,
   type Health,
   type IdentityNode,
-  type Item,
   type ItemKind,
   type LanguageModel,
+  type SearchHit,
   type SearchProvider,
   type Source,
   type SourceKind,
-  type TasteProfile,
 } from "./types.ts";
 
 const SAFE_SLUG = /^[\w.-]+$/;
@@ -57,8 +56,13 @@ export type SweepResult = {
 export type ReadContext = {
   fetch: typeof fetch;
   search: SearchProvider | null;
-  keys: { ticketmaster?: string; songkick?: string; bandsintown?: string };
 };
+
+export function sweepSources(community: Community, sources: Source[]): Source[] {
+  const confirmed = sources.filter((source) => source.confirmed);
+  if (isTemplateCommunityName(community.name)) return confirmed;
+  return confirmed.filter((source) => !isBakedSource(source));
+}
 
 const scoredSchema = z.object({
   items: z.array(
@@ -95,10 +99,8 @@ const identitySchema = z.object({
   ),
 });
 
-const tasteSchema = z.object({
-  about: z.string().min(1),
-  include: z.array(z.string()),
-  exclude: z.array(z.string()),
+const profileSchema = z.object({
+  profile: z.string().min(1),
 });
 
 async function readBody(
@@ -130,6 +132,40 @@ function kindForSource(source: Source, community: Community): ItemKind {
   return allowed[0] ?? "article";
 }
 
+export function communitySearchText(community: Community, blocks: Block[]): string {
+  const name = community.name.trim();
+  const lines: string[] = [];
+  if (name) lines.push(community.type === "people" ? `Name: "${name}"` : `Name: ${name}`);
+  const profile = clip(plainProfile(communityProfile(community)), 500);
+  if (profile) lines.push(`Community profile: ${profile}`);
+  const include = community.taste.include.map((line) => line.trim()).filter(Boolean);
+  if (include.length > 0) lines.push(`Include: ${include.join("; ")}`);
+  const exclude = community.taste.exclude.map((line) => line.trim()).filter(Boolean);
+  if (exclude.length > 0) lines.push(`Skip: ${exclude.join("; ")}`);
+  const examples = community.taste.examples.map((line) => line.trim()).filter(Boolean);
+  if (examples.length > 0) lines.push(`Examples: ${examples.join(" ")}`);
+  const page = notesFromBlocks(blocks);
+  if (page.length > 0) lines.push(`Page:\n${page.join("\n")}`);
+  return lines.join("\n").slice(0, 1500);
+}
+
+export function communitySeedUrls(community: Community, blocks: Block[]): string[] {
+  const raw = [
+    ...blocks.flatMap((block) =>
+      (block.kind === "website" || block.kind === "clip") && block.url.trim() ? [block.url] : [],
+    ),
+    ...community.taste.examples,
+  ];
+  const found: string[] = [];
+  for (const entry of raw) {
+    const url = canonicalUrl(entry);
+    if (!url || found.includes(url)) continue;
+    found.push(url);
+    if (found.length >= 6) break;
+  }
+  return found;
+}
+
 export async function readSource(source: Source, community: Community, ctx: ReadContext): Promise<{
   candidates: Candidate[];
   health: Health;
@@ -147,40 +183,6 @@ export async function readSource(source: Source, community: Community, ctx: Read
     const candidates = parseFeed(body.text, source.id, kind);
     if (candidates.length === 0) return { candidates: [], health: "degraded", error: "Feed parsed with no items." };
     return { candidates, health: "working", error: null };
-  }
-  if (source.kind === "search") {
-    const query = source.config.query?.trim() ?? "";
-    const similar = source.config.similarTo?.trim() ?? "";
-    if (!ctx.search) return { candidates: [], health: "failing", error: "No search API key." };
-    try {
-      const hits = similar && ctx.search.findSimilar
-        ? await ctx.search.findSimilar(similar, 10)
-        : await ctx.search.search(query, 10);
-      const candidates = hits.flatMap((hit) => {
-        const url = canonicalUrl(hit.url);
-        if (!url) return [];
-        return [
-          {
-            url,
-            title: clip(hit.title || url, 180),
-            summary: clip(hit.snippet, 500),
-            kind,
-            sourceId: source.id,
-            eventDate: null,
-            venue: null,
-            price: null,
-          } satisfies Candidate,
-        ];
-      });
-      if (candidates.length === 0) return { candidates, health: "degraded", error: "Search returned nothing." };
-      return { candidates, health: "working", error: null };
-    } catch (error) {
-      return {
-        candidates: [],
-        health: "failing",
-        error: error instanceof Error ? error.message : "Search failed",
-      };
-    }
   }
   if (source.kind === "github") {
     const repo = source.config.repo ?? "";
@@ -237,55 +239,8 @@ export async function readSource(source: Source, community: Community, ctx: Read
     }
   }
 
-  if (source.kind === "ticketmaster") {
-    if (!ctx.keys.ticketmaster) return { candidates: [], health: "failing", error: "Ticketmaster API key is missing." };
-    const url = new URL("https://app.ticketmaster.com/discovery/v2/events.json");
-    url.searchParams.set("apikey", ctx.keys.ticketmaster);
-    url.searchParams.set("size", "20");
-    if (source.config.city || community.location) url.searchParams.set("city", source.config.city || community.location || "");
-    if (source.config.keyword) url.searchParams.set("keyword", source.config.keyword);
-    const body = await readBody(ctx.fetch, url.toString());
-    if (!body.ok) return { candidates: [], health: "failing", error: body.error };
-    try {
-      const candidates = parseTicketmaster(JSON.parse(body.text) as unknown, source.id);
-      return candidates.length
-        ? { candidates, health: "working", error: null }
-        : { candidates, health: "degraded", error: "No events." };
-    } catch {
-      return { candidates: [], health: "failing", error: "Ticketmaster response was not JSON." };
-    }
-  }
-  if (source.kind === "bandsintown") {
-    if (!ctx.keys.bandsintown) return { candidates: [], health: "failing", error: "Bandsintown app id is missing." };
-    const artist = source.config.artist ?? "";
-    if (!artist) return { candidates: [], health: "failing", error: "Artist is missing." };
-    const endpoint = `https://rest.bandsintown.com/artists/${encodeURIComponent(artist)}/events?app_id=${encodeURIComponent(ctx.keys.bandsintown)}&date=upcoming`;
-    const body = await readBody(ctx.fetch, endpoint);
-    if (!body.ok) return { candidates: [], health: "failing", error: body.error };
-    try {
-      const candidates = parseBandsintown(JSON.parse(body.text) as unknown, source.id);
-      return candidates.length
-        ? { candidates, health: "working", error: null }
-        : { candidates, health: "degraded", error: "No events." };
-    } catch {
-      return { candidates: [], health: "failing", error: "Bandsintown response was not JSON." };
-    }
-  }
-  if (source.kind === "songkick") {
-    if (!ctx.keys.songkick) return { candidates: [], health: "failing", error: "Songkick API key is missing." };
-    const url = new URL("https://api.songkick.com/api/3.0/events.json");
-    url.searchParams.set("apikey", ctx.keys.songkick);
-    if (source.config.query) url.searchParams.set("query", source.config.query);
-    const body = await readBody(ctx.fetch, url.toString());
-    if (!body.ok) return { candidates: [], health: "failing", error: body.error };
-    try {
-      const candidates = parseSongkick(JSON.parse(body.text) as unknown, source.id);
-      return candidates.length
-        ? { candidates, health: "working", error: null }
-        : { candidates, health: "degraded", error: "No events." };
-    } catch {
-      return { candidates: [], health: "failing", error: "Songkick response was not JSON." };
-    }
+  if (source.kind === "ticketmaster" || source.kind === "bandsintown" || source.kind === "songkick") {
+    return { candidates: [], health: "failing", error: "This source is no longer supported." };
   }
   return { candidates: [], health: "failing", error: "Unknown source." };
 }
@@ -300,9 +255,71 @@ async function completeOnce(model: LanguageModel, system: string, user: string, 
   return model.complete({ system, user, maxTokens });
 }
 
+function hitsToCandidates(hits: SearchHit[], kind: ItemKind, sourceId: string): Candidate[] {
+  return hits.flatMap((hit) => {
+    const url = canonicalUrl(hit.url);
+    if (!url) return [];
+    return [
+      {
+        url,
+        title: clip(hit.title || url, 180),
+        summary: clip(hit.snippet, 500),
+        kind,
+        sourceId,
+        eventDate: null,
+        venue: null,
+        price: null,
+      } satisfies Candidate,
+    ];
+  });
+}
+
+async function readCommunityPage(
+  community: Community,
+  blocks: Block[],
+  ctx: ReadContext,
+  budget: Budget,
+): Promise<{ candidates: Candidate[]; error: string | null }> {
+  const query = communitySearchText(community, blocks);
+  const seeds = communitySeedUrls(community, blocks);
+  if (!query && seeds.length === 0) return { candidates: [], error: null };
+  if (!ctx.search) return { candidates: [], error: "Add an Anthropic, ChatGPT, or Google key in Settings." };
+  if (!budget.canSpend(ESTIMATED_SEARCH_USD)) {
+    budget.stopped = true;
+    return { candidates: [], error: null };
+  }
+  const kind = kindsFor(community.type)[0] ?? "article";
+  const sourceId = `page:${community.id}`;
+  const candidates: Candidate[] = [];
+  try {
+    if (query) {
+      const hits = await ctx.search.search(query, 8);
+      const next = hitsToCandidates(hits, kind, sourceId);
+      if (next.length > 0) budget.charge(ESTIMATED_SEARCH_USD);
+      candidates.push(...next);
+    }
+    if (ctx.search.findSimilar) {
+      for (const url of seeds) {
+        if (!budget.canSpend(ESTIMATED_SEARCH_USD)) {
+          budget.stopped = true;
+          break;
+        }
+        const hits = await ctx.search.findSimilar(url, 6);
+        const next = hitsToCandidates(hits, kind, sourceId);
+        if (next.length > 0) budget.charge(ESTIMATED_SEARCH_USD);
+        candidates.push(...next);
+      }
+    }
+    return { candidates, error: null };
+  } catch (error) {
+    return { candidates, error: error instanceof Error ? error.message : "Search failed" };
+  }
+}
+
 export async function sweepCommunity(input: {
   community: Community;
   sources: Source[];
+  blocks?: Block[];
   existingUrls: string[];
   model: LanguageModel | null;
   rates: CostRates;
@@ -313,15 +330,12 @@ export async function sweepCommunity(input: {
   const sourceUpdates: SourceUpdate[] = [];
   const collected: Candidate[] = [];
   const existing = new Set(input.existingUrls.flatMap((url) => canonicalUrl(url) ?? []));
+  const page = await readCommunityPage(input.community, input.blocks ?? [], input.ctx, input.budget);
+  if (page.error) errors.push(page.error);
+  collected.push(...page.candidates);
 
-  for (const source of input.sources.filter((entry) => entry.confirmed)) {
-    if (!input.budget.canSpend(ESTIMATED_SEARCH_USD) && source.kind === "search") {
-      input.budget.stopped = true;
-      sourceUpdates.push({ id: source.id, health: source.health, lastError: "Stopped at the cost cap." });
-      break;
-    }
+  for (const source of input.sources.filter((entry) => entry.confirmed && entry.kind !== "search")) {
     const read = await readSource(source, input.community, input.ctx);
-    if (source.kind === "search" && read.candidates.length > 0) input.budget.charge(ESTIMATED_SEARCH_USD);
     sourceUpdates.push({ id: source.id, health: read.health, lastError: read.error });
     if (read.error && read.health === "failing") errors.push(`${source.label}: ${read.error}`);
     collected.push(...read.candidates);
@@ -330,7 +344,7 @@ export async function sweepCommunity(input: {
   const fresh = dedupeCandidates(collected).filter((candidate) => keepCandidate(candidate, existing));
   const scored = await scoreAll(fresh, input.community, input.model, input.rates, input.budget, errors);
   return {
-    items: scored,
+    items: scored.filter((item) => item.score > 0.3),
     sourceUpdates,
     costUsd: Number(input.budget.spent.toFixed(4)),
     errors,
@@ -429,6 +443,7 @@ export async function proposeSources(community: Community, model: LanguageModel)
     }
     if ((source.kind === "greenhouse" || source.kind === "ashby") && source.url) config.board = source.url;
     if (source.kind === "lever" && source.url) config.site = source.url;
+    if (source.kind === "search" || source.kind === "ticketmaster" || source.kind === "bandsintown" || source.kind === "songkick") return [];
     return [{ kind: source.kind, label: source.label || source.kind, config, reason: source.reason }];
   });
 }
@@ -445,17 +460,18 @@ export async function proposeIdentity(name: string, hints: string, model: Langua
   });
 }
 
-export async function rewriteTaste(
-  taste: TasteProfile,
-  feedback: Feedback[],
-  items: Item[],
+export async function writeCommunityProfile(
+  community: Community,
+  blocks: Block[],
   model: LanguageModel,
-): Promise<TasteProfile | null> {
-  const prompt = rewritePrompt(taste, feedback, items);
-  const response = await model.complete({ ...prompt, maxTokens: 700 });
-  const parsed = tasteSchema.safeParse(parseJsonValue(response.text));
+): Promise<string | null> {
+  if (!notesFromBlocks(blocks).length) return null;
+  const prompt = profilePrompt(community, blocks);
+  const response = await model.complete({ ...prompt, maxTokens: 500 });
+  const parsed = profileSchema.safeParse(parseJsonValue(response.text));
   if (!parsed.success) return null;
-  return { ...taste, about: parsed.data.about, include: parsed.data.include, exclude: parsed.data.exclude };
+  const profile = parsed.data.profile.trim().slice(0, 2_000);
+  return profile || null;
 }
 
 export async function discoverFeed(pageUrl: string, fetchImpl: typeof fetch): Promise<string | null> {

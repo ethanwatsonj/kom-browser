@@ -3,6 +3,7 @@ CREATE TABLE IF NOT EXISTS communities (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   emoji TEXT NOT NULL DEFAULT '',
+  color TEXT NOT NULL DEFAULT 'neutral',
   type TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   taste_about TEXT NOT NULL DEFAULT '',
@@ -15,6 +16,15 @@ CREATE TABLE IF NOT EXISTS communities (
   profile_text TEXT,
   last_run_at TEXT,
   created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS blocks (
+  id TEXT PRIMARY KEY,
+  community_id TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  text TEXT NOT NULL DEFAULT '',
+  url TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS sources (
   id TEXT PRIMARY KEY,
@@ -90,6 +100,7 @@ CREATE TABLE IF NOT EXISTS downloads (
   state TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS blocks_community ON blocks(community_id, position);
 CREATE INDEX IF NOT EXISTS items_community ON items(community_id);
 CREATE INDEX IF NOT EXISTS feedback_community ON feedback(community_id);
 CREATE INDEX IF NOT EXISTS history_visited ON history(visited_at);

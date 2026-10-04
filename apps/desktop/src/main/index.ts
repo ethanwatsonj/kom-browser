@@ -1,24 +1,33 @@
-import { app, BrowserWindow, dialog, ipcMain, session, shell, type Session } from "electron";
-import { existsSync } from "node:fs";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, session, shell, type Session } from "electron";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
 import {
+  applyCommunityProfile,
   canonicalUrl,
   captureAllowed,
+  cleanBlock,
   defaultEmoji,
+  resolveCommunityColor,
   discoverFeed,
   firstGrapheme,
+  isBakedSource,
   isDue,
   isSensitiveUrl,
+  isTemplateCommunityName,
   kindsFor,
+  mediaFileName,
+  notesFromBlocks,
+  offThePage,
   parseCommunityFile,
+  readPagePreview,
   rankItems,
   serializeCommunity,
   tierFor,
   toIcs,
   upcomingEvents,
+  type Block,
   type Community,
   type CommunityType,
   type ItemKind,
@@ -27,18 +36,25 @@ import {
   type SourceKind,
   type TasteProfile,
 } from "@malo/core";
-import { identityFor, proposeFor, refreshCommunity, rewriteFor } from "./agent-run";
+import { identityFor, proposeFor, refreshCommunity, writeProfileFor } from "./agent-run";
 import { Browser, askPermission } from "./browser";
 import { Store } from "./db";
 import { isSecretName, secretStatus, setSecret } from "./secrets";
 
 const running = new Set<string>();
+const profileTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const profileSeen = new Map<string, string>();
+let profileChain = Promise.resolve();
 let store: Store;
 let browser: Browser;
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 function mainPath(): string {
   return path.join(app.getPath("userData"), "malo.db");
+}
+
+function windowBackground(): string {
+  return nativeTheme.shouldUseDarkColors ? "#121a2c" : "#fafafa";
 }
 
 function createWindow() {
@@ -49,7 +65,7 @@ function createWindow() {
     minHeight: 640,
     titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 16, y: 16 },
-    backgroundColor: "#f4f1ea",
+    backgroundColor: windowBackground(),
     webPreferences: {
       preload: path.join(here, "../preload/index.cjs"),
       contextIsolation: true,
@@ -57,6 +73,7 @@ function createWindow() {
       sandbox: true,
     },
   });
+  nativeTheme.on("updated", () => win.setBackgroundColor(windowBackground()));
   win.webContents.on("before-input-event", (event, input) => {
     if (!(input.meta || input.control)) return;
     const key = input.key.toLowerCase();
@@ -64,12 +81,14 @@ function createWindow() {
     if (key === "t" && !input.shift) {
       event.preventDefault();
       browser.openBlank(false);
+      win.webContents.send("shortcut", "new-tab");
     } else if (key === "n" && input.shift) {
       event.preventDefault();
       browser.openBlank(true);
+      win.webContents.send("shortcut", "private");
     } else if (key === "w") {
       event.preventDefault();
-      const active = browser.snapshot().find((tab) => tab.active);
+      const active = browser.activeTab();
       if (active) browser.close(active.id);
     } else if (key === "l") {
       event.preventDefault();
@@ -111,10 +130,12 @@ function createWindow() {
       });
     },
     onShortcut: (action) => {
-      const active = browser.snapshot().find((tab) => tab.active);
+      const active = browser.activeTab();
+      if (action === "new-tab" || action === "private") {
+        browser.openBlank(action === "private");
+        win.webContents.send("shortcut", action);
+      }
       if (!active) return;
-      if (action === "new-tab") browser.openBlank(false);
-      if (action === "private") browser.openBlank(true);
       if (action === "close-tab") browser.close(active.id);
       if (action === "back") browser.back(active.id);
       if (action === "forward") browser.forward(active.id);
@@ -166,18 +187,72 @@ function syncCapture() {
 function feed(communityId: string | null) {
   const communities = communityId ? [store.community(communityId)].filter((entry): entry is Community => Boolean(entry)) : store.communities();
   const rows = communities.flatMap((community) => {
-    const ranked = rankItems(store.items(community.id), store.feedback(community.id), community);
+    const hidden = isTemplateCommunityName(community.name)
+      ? new Set<string>()
+      : new Set(store.sources(community.id).filter((source) => isBakedSource(source)).map((source) => source.id));
+    const feedback = store.feedback(community.id);
+    const blocks = store.blocks(community.id);
+    const visible = store
+      .items(community.id)
+      .filter((item) => (!item.sourceId || !hidden.has(item.sourceId)) && !offThePage(item.url, feedback, blocks));
+    const ranked = rankItems(visible, feedback, community);
     return ranked.map((item) => ({
       ...item,
       communityName: community.name,
       communityType: community.type,
       communityEmoji: community.emoji,
+      communityColor: community.color,
     }));
   });
   rows.sort((a, b) => b.score - a.score || b.foundAt.localeCompare(a.foundAt));
   const focus = communityId ? store.community(communityId) : null;
-  const digest = focus?.type === "connecting" ? upcomingEvents(store.items(focus.id), new Date()) : [];
+  const digest =
+    focus?.type === "connecting"
+      ? upcomingEvents(
+          store.items(focus.id).filter((item) => !offThePage(item.url, store.feedback(focus.id), store.blocks(focus.id))),
+          new Date(),
+        )
+      : [];
   return { items: rows, digest };
+}
+
+function scheduleProfile(communityId: string) {
+  const existing = profileTimers.get(communityId);
+  if (existing) clearTimeout(existing);
+  profileTimers.set(
+    communityId,
+    setTimeout(() => {
+      profileTimers.delete(communityId);
+      profileChain = profileChain.then(
+        () => refreshProfile(communityId),
+        () => refreshProfile(communityId),
+      );
+    }, 1200),
+  );
+}
+
+async function refreshProfile(communityId: string) {
+  const community = store.community(communityId);
+  if (!community) return;
+  const signature = notesFromBlocks(store.blocks(communityId)).join("\n");
+  if (!signature || profileSeen.get(communityId) === signature) return;
+  const before = community.description;
+  let profile: string | null = null;
+  try {
+    profile = await writeProfileFor(store, community, store.blocks(communityId));
+  } catch {
+    return;
+  }
+  if (!profile) return;
+  if (notesFromBlocks(store.blocks(communityId)).join("\n") !== signature) return;
+  const current = store.community(communityId);
+  if (!current || current.description !== before) return;
+  const next = applyCommunityProfile(current, profile);
+  profileSeen.set(communityId, signature);
+  if (next.description === current.description) return;
+  store.saveCommunity(next);
+  const win = BrowserWindow.getAllWindows()[0];
+  if (win && !win.isDestroyed()) win.webContents.send("profile", communityId);
 }
 
 function requireCommunity(id: string): Community {
@@ -197,11 +272,25 @@ function asTaste(value: unknown): TasteProfile {
   };
 }
 
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "malo-media",
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
+  },
+]);
+
 app.setName("Malo");
 app.userAgentFallback = app.userAgentFallback.replace(/\sElectron\/\S+/, "");
 
 app.whenReady().then(() => {
   mkdirSync(app.getPath("userData"), { recursive: true });
+  mkdirSync(mediaRoot(), { recursive: true });
+  protocol.handle("malo-media", (request) => {
+    const name = mediaFileName(request.url);
+    const file = name ? mediaPath(name) : null;
+    if (!file) return new Response(null, { status: 404 });
+    return net.fetch(pathToFileURL(file).href);
+  });
   store = new Store(mainPath());
   createWindow();
   registerIpc();
@@ -270,6 +359,7 @@ function registerIpc() {
       id,
       name,
       emoji: firstGrapheme(typeof input.emoji === "string" ? input.emoji : existing?.emoji ?? "") || defaultEmoji(type),
+      color: resolveCommunityColor(input.color, existing?.color),
       type,
       description: typeof input.description === "string" ? input.description : "",
       taste: asTaste(input.taste),
@@ -309,8 +399,62 @@ function registerIpc() {
     return community;
   });
   ipcMain.handle("community:delete", (_event, id: string) => {
+    const urls = store.blocks(id).map((block) => block.url);
     store.deleteCommunity(id);
+    browser.closeCommunity(id);
+    for (const url of urls) forgetMedia(url);
     syncCapture();
+  });
+  ipcMain.handle("block:list", (_event, communityId: string) => {
+    requireCommunity(communityId);
+    return store.blocks(communityId);
+  });
+  ipcMain.handle("block:save", (_event, input: Record<string, unknown>) => {
+    const communityId = String(input.communityId ?? "");
+    requireCommunity(communityId);
+    const cleaned = cleanBlock(input);
+    if (!cleaned.ok) throw new Error(cleaned.error);
+    const id = typeof input.id === "string" && input.id ? input.id : randomUUID();
+    const existing = store.block(id);
+    if (existing && existing.communityId !== communityId) throw new Error("Block not found.");
+    const block: Block = { id, communityId, position: existing?.position ?? 0, ...cleaned.block };
+    if (existing) {
+      store.updateBlock(block);
+      if (existing.url !== block.url) forgetMedia(existing.url);
+      scheduleProfile(communityId);
+      return { ...block, position: existing.position };
+    }
+    const afterId = typeof input.afterId === "string" ? input.afterId : null;
+    const saved = store.insertBlock(block, afterId);
+    scheduleProfile(communityId);
+    return saved;
+  });
+  ipcMain.handle("block:delete", (_event, id: string) => {
+    const existing = store.block(id);
+    store.deleteBlock(id);
+    if (existing) {
+      forgetMedia(existing.url);
+      scheduleProfile(existing.communityId);
+    }
+  });
+  ipcMain.handle("block:move", (_event, input: { id: string; direction: "up" | "down" }) => {
+    if (input.direction !== "up" && input.direction !== "down") throw new Error("Unknown move.");
+    return store.moveBlock(input.id, input.direction);
+  });
+  ipcMain.handle("block:preview", (_event, url: string) => readPagePreview(String(url ?? "")));
+  ipcMain.handle("block:pickImage", async () => {
+    const choice = await dialog.showOpenDialog(frontWindow(), {
+      filters: [{ name: "Image", extensions: ["png", "jpg", "jpeg", "gif", "webp", "avif"] }],
+      properties: ["openFile"],
+    });
+    const filePath = choice.filePaths[0];
+    if (choice.canceled || !filePath) return null;
+    const ext = path.extname(filePath).toLowerCase();
+    if (![".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif"].includes(ext)) throw new Error("Choose a PNG, JPEG, GIF, WebP, or AVIF.");
+    const name = `${randomUUID()}${ext === ".jpeg" ? ".jpg" : ext}`;
+    mkdirSync(mediaRoot(), { recursive: true });
+    copyFileSync(filePath, path.join(mediaRoot(), name));
+    return `malo-media://asset/${name}`;
   });
   ipcMain.handle("source:save", (_event, input: Record<string, unknown>) => {
     const communityId = String(input.communityId ?? "");
@@ -365,7 +509,6 @@ function registerIpc() {
   ipcMain.handle("agent:identity", async (_event, input: { name?: string; hints?: string }) =>
     identityFor(store, input.name ?? "", input.hints ?? ""),
   );
-  ipcMain.handle("agent:rewrite", async (_event, id: string) => rewriteFor(store, requireCommunity(id)));
   ipcMain.handle("feedback:add", (_event, input: { communityId: string; itemId?: string; url: string; signal: "like" | "dislike" | "save" | "skip" | "dwell" }) => {
     const url = canonicalUrl(input.url) ?? input.url;
     store.addFeedback({
@@ -377,6 +520,10 @@ function registerIpc() {
       dwellMs: null,
       createdAt: new Date().toISOString(),
     });
+  });
+  ipcMain.handle("feedback:clearSkips", (_event, communityId: string) => {
+    requireCommunity(communityId);
+    store.clearSkips(communityId);
   });
   ipcMain.handle("item:status", (_event, input: { id: string; status: JobStatus | null }) => {
     store.setItemStatus(input.id, input.status);
@@ -414,7 +561,7 @@ function registerIpc() {
     });
   });
   ipcMain.handle("settings:set", (_event, input: { key: string; value: string }) => {
-    const allowed = new Set(["cost.perRunUsd", "cost.monthlyUsd", "location", "model.provider", "model.name", "search.provider"]);
+    const allowed = new Set(["cost.perRunUsd", "cost.monthlyUsd", "location", "model.provider", "model.name"]);
     if (!allowed.has(input.key)) throw new Error("Unknown setting.");
     store.setSetting(input.key, input.value);
     return settingsView();
@@ -435,6 +582,7 @@ function registerIpc() {
         sources: store.sources(id),
         items: store.items(id),
         feedback: store.feedback(id),
+        blocks: store.blocks(id),
       }),
     );
     return true;
@@ -451,6 +599,7 @@ function registerIpc() {
       id,
       ...parsed.file.community,
       emoji: firstGrapheme(parsed.file.community.emoji) || defaultEmoji(parsed.file.community.type),
+      color: resolveCommunityColor(parsed.file.community.color),
       schedule: parsed.file.community.schedule as Schedule,
       type: parsed.file.community.type as CommunityType,
       lastRunAt: null,
@@ -500,6 +649,20 @@ function registerIpc() {
         createdAt: entry.createdAt,
       });
     }
+    for (const block of parsed.file.blocks) {
+      store.insertBlock(
+        {
+          id: randomUUID(),
+          communityId: id,
+          position: 0,
+          kind: block.kind,
+          text: block.text,
+          url: block.url,
+          title: block.title,
+        },
+        null,
+      );
+    }
     return id;
   });
   ipcMain.handle("calendar:save", async (_event, itemId: string) => {
@@ -514,7 +677,10 @@ function registerIpc() {
   ipcMain.handle("history:list", () => store.history());
   ipcMain.handle("history:clear", () => store.clearHistory());
   ipcMain.handle("downloads:list", () => store.downloads());
-  ipcMain.handle("browser:new", (_event, isPrivate?: boolean) => browser.openBlank(Boolean(isPrivate)));
+  ipcMain.handle("browser:community", (_event, communityId: string | null) => {
+    browser.setCommunity(communityId ?? null);
+  });
+  ipcMain.handle("browser:new", (_event, isPrivate?: boolean, communityId?: string | null) => browser.openBlank(Boolean(isPrivate), communityId));
   ipcMain.handle("browser:close", (_event, id: string) => browser.close(id));
   ipcMain.handle("browser:activate", (_event, id: string) => browser.activate(id));
   ipcMain.handle("browser:navigate", async (_event, input: { id: string; address: string; itemId?: string }) => {
@@ -544,7 +710,6 @@ function settingsView() {
     location: store.setting("location"),
     modelProvider: store.setting("model.provider"),
     modelName: store.setting("model.name"),
-    searchProvider: store.setting("search.provider"),
     secrets: secretStatus(),
     version: app.getVersion(),
   };
@@ -556,6 +721,7 @@ function draftCommunity(input: Record<string, unknown>): Community {
     id: "draft",
     name: typeof input.name === "string" ? input.name : "Draft",
     emoji: defaultEmoji(type),
+    color: resolveCommunityColor(input.color),
     type,
     description: typeof input.description === "string" ? input.description : "",
     taste: asTaste(input.taste),
@@ -566,4 +732,23 @@ function draftCommunity(input: Record<string, unknown>): Community {
     lastRunAt: null,
     createdAt: new Date().toISOString(),
   };
+}
+
+function mediaRoot(): string {
+  return path.join(app.getPath("userData"), "media");
+}
+
+function mediaPath(name: string): string | null {
+  const root = path.resolve(mediaRoot());
+  const file = path.resolve(root, name);
+  if (file !== path.join(root, name)) return null;
+  if (!existsSync(file)) return null;
+  return file;
+}
+
+function forgetMedia(url: string) {
+  const name = mediaFileName(url);
+  if (!name || store.mediaInUse(url)) return;
+  const file = mediaPath(name);
+  if (file) unlinkSync(file);
 }

@@ -4,6 +4,7 @@ export type FeedItem = Item & {
   communityName: string;
   communityType: CommunityType;
   communityEmoji: string;
+  communityColor: Community["color"];
 };
 
 export type Settings = {
@@ -13,13 +14,13 @@ export type Settings = {
   location: string;
   modelProvider: string;
   modelName: string;
-  searchProvider: string;
   secrets: Record<string, boolean>;
   version: string;
 };
 
 export type TabState = {
   id: string;
+  communityId: string | null;
   title: string;
   url: string;
   private: boolean;

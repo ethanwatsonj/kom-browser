@@ -1,3 +1,5 @@
+import type { CommunityColor } from "./colors.ts";
+
 export const COMMUNITY_TYPES = ["people", "project", "connecting"] as const;
 export type CommunityType = (typeof COMMUNITY_TYPES)[number];
 
@@ -34,6 +36,9 @@ export const SOURCE_KINDS = [
 ] as const;
 export type SourceKind = (typeof SOURCE_KINDS)[number];
 
+export const BLOCK_KINDS = ["text", "image", "website", "clip"] as const;
+export type BlockKind = (typeof BLOCK_KINDS)[number];
+
 export const FEEDBACK_SIGNALS = ["like", "dislike", "save", "skip", "dwell"] as const;
 export type FeedbackSignal = (typeof FEEDBACK_SIGNALS)[number];
 
@@ -50,10 +55,21 @@ export type TasteProfile = {
   examples: string[];
 };
 
+export type Block = {
+  id: string;
+  communityId: string;
+  position: number;
+  kind: BlockKind;
+  text: string;
+  url: string;
+  title: string;
+};
+
 export type Community = {
   id: string;
   name: string;
   emoji: string;
+  color: CommunityColor;
   type: CommunityType;
   description: string;
   taste: TasteProfile;
@@ -148,7 +164,7 @@ export type SearchHit = {
 };
 
 export type SearchProvider = {
-  id: "exa" | "brave";
+  id: string;
   search(query: string, limit: number): Promise<SearchHit[]>;
   findSimilar?(url: string, limit: number): Promise<SearchHit[]>;
 };

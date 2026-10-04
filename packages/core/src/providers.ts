@@ -1,55 +1,5 @@
 import type { CostRates } from "./cost.ts";
 
-export function createExa(apiKey: string, fetchImpl: typeof fetch = fetch) {
-  return {
-    id: "exa" as const,
-    async search(query: string, limit: number) {
-      return exa(fetchImpl, apiKey, "https://api.exa.ai/search", { query, numResults: limit });
-    },
-    async findSimilar(url: string, limit: number) {
-      return exa(fetchImpl, apiKey, "https://api.exa.ai/findSimilar", {
-        url,
-        numResults: limit,
-        excludeSourceDomain: true,
-      });
-    },
-  };
-}
-
-async function exa(fetchImpl: typeof fetch, apiKey: string, endpoint: string, body: Record<string, unknown>) {
-  const response = await fetchImpl(endpoint, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-api-key": apiKey },
-    body: JSON.stringify(body),
-  });
-  if (!response.ok) throw new Error(`Exa returned ${response.status}`);
-  const payload = (await response.json()) as { results?: { url?: string; title?: string; highlights?: string[] }[] };
-  return (payload.results ?? []).flatMap((result) => {
-    if (!result.url) return [];
-    return [{ url: result.url, title: result.title ?? result.url, snippet: (result.highlights ?? []).join(" ") }];
-  });
-}
-
-export function createBrave(apiKey: string, fetchImpl: typeof fetch = fetch) {
-  return {
-    id: "brave" as const,
-    async search(query: string, limit: number) {
-      const url = new URL("https://api.search.brave.com/res/v1/web/search");
-      url.searchParams.set("q", query);
-      url.searchParams.set("count", String(limit));
-      const response = await fetchImpl(url, { headers: { "X-Subscription-Token": apiKey, Accept: "application/json" } });
-      if (!response.ok) throw new Error(`Brave returned ${response.status}`);
-      const payload = (await response.json()) as {
-        web?: { results?: { url?: string; title?: string; description?: string }[] };
-      };
-      return (payload.web?.results ?? []).flatMap((result) => {
-        if (!result.url) return [];
-        return [{ url: result.url, title: result.title ?? result.url, snippet: result.description ?? "" }];
-      });
-    },
-  };
-}
-
 export function createAnthropic(apiKey: string, model: string, fetchImpl: typeof fetch = fetch) {
   return {
     id: model,
@@ -116,8 +66,45 @@ export function createOpenAI(apiKey: string, model: string, fetchImpl: typeof fe
   };
 }
 
+export function createGoogle(apiKey: string, model: string, fetchImpl: typeof fetch = fetch) {
+  return {
+    id: model,
+    async complete(request: { system: string; user: string; maxTokens?: number }) {
+      const response = await fetchImpl(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: request.system }] },
+            contents: [{ role: "user", parts: [{ text: request.user }] }],
+            generationConfig: {
+              temperature: 0,
+              maxOutputTokens: request.maxTokens ?? 800,
+              responseMimeType: "application/json",
+            },
+          }),
+        },
+      );
+      if (!response.ok) throw new Error(`Google returned ${response.status}`);
+      const payload = (await response.json()) as {
+        candidates?: { content?: { parts?: { text?: string }[] } }[];
+        usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+      };
+      const text = payload.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("") ?? "";
+      return {
+        text,
+        inputTokens: payload.usageMetadata?.promptTokenCount ?? 0,
+        outputTokens: payload.usageMetadata?.candidatesTokenCount ?? 0,
+      };
+    },
+  };
+}
+
 export function defaultRates(modelId: string): CostRates {
-  if (modelId.includes("mini")) return { inputPerMillion: 0.15, outputPerMillion: 0.6 };
+  if (modelId.includes("mini") || modelId.includes("flash") || modelId.includes("gemini")) {
+    return { inputPerMillion: 0.15, outputPerMillion: 0.6 };
+  }
   if (modelId.includes("haiku")) return { inputPerMillion: 1, outputPerMillion: 5 };
   return { inputPerMillion: 3, outputPerMillion: 15 };
 }

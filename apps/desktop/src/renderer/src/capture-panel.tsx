@@ -5,7 +5,7 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { malo } from "./api";
-import { Twemoji } from "./twemoji";
+import { CommunityIcon } from "./icons";
 import type { CaptureOffer } from "./types";
 
 export function CapturePanel({
@@ -60,7 +60,7 @@ export function CapturePanel({
               <SelectGroup>
                 {offer.communities.map((community) => (
                   <SelectItem key={community.id} value={community.id}>
-                    <Twemoji emoji={community.emoji} className="size-4" />
+                    <CommunityIcon emoji={community.emoji} color={community.color} className="size-4" />
                     {community.name}
                   </SelectItem>
                 ))}

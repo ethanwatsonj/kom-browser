@@ -1,6 +1,10 @@
-export { sweepCommunity, readSource, proposeSources, proposeIdentity, rewriteTaste, discoverFeed } from "./agent.ts";
+export { sweepCommunity, sweepSources, readSource, proposeSources, proposeIdentity, writeCommunityProfile, discoverFeed } from "./agent.ts";
 export type { ProposedSource, ScoredCandidate, SweepResult, ReadContext, SourceUpdate } from "./agent.ts";
+export { cleanBlock, mediaFileName, notesFromBlocks, pageInformsProfile } from "./blocks.ts";
+export type { BlockFields } from "./blocks.ts";
 export { canonicalUrl, dedupeCandidates, hostnameOf, normalizeAddress } from "./canonical.ts";
+export { COMMUNITY_COLORS, communityColor, communityShade, isCommunityColor, randomCommunityColor, resolveCommunityColor } from "./colors.ts";
+export type { CommunityColor } from "./colors.ts";
 export { captureAllowed, isAutomationBlocked, isSensitiveUrl } from "./privacy.ts";
 export { bestCaptureMatch } from "./capture.ts";
 export { serializeCommunity, parseCommunityFile, tasteText } from "./community-file.ts";
@@ -21,9 +25,15 @@ export {
   parseSongkick,
   parseTicketmaster,
 } from "./parse-structured.ts";
-export { createAnthropic, createBrave, createExa, createOpenAI, defaultRates } from "./providers.ts";
+export { createAnthropic, createGoogle, createOpenAI, defaultRates } from "./providers.ts";
+export { applyCommunityProfile, communityProfile, plainProfile } from "./profile.ts";
+export { previewFromHtml, readPagePreview } from "./page-preview.ts";
+export type { PagePreview } from "./page-preview.ts";
+export { modelWebSearch, parseSearchHits } from "./web-search.ts";
+export type { WebSearchResult } from "./web-search.ts";
 export { MIGRATION_SQL } from "./sql.ts";
 export {
+  blocksTable,
   communitiesTable,
   downloadsTable,
   feedbackTable,
@@ -34,11 +44,12 @@ export {
   sourcesTable,
   suggestionsTable,
 } from "./schema.ts";
-export { displayScore, embed, heuristicScore, isDue, jobMatchScore, rankItems, upcomingEvents } from "./taste.ts";
-export { TEMPLATES, templateById } from "./templates.ts";
+export { displayScore, embed, heuristicScore, isDue, jobMatchScore, offThePage, rankItems, upcomingEvents } from "./taste.ts";
+export { TEMPLATES, isBakedSource, isTemplateCommunityName, templateById } from "./templates.ts";
 export type { CommunityTemplate } from "./templates.ts";
 export { clip } from "./text.ts";
 export {
+  BLOCK_KINDS,
   COMMUNITY_TYPES,
   FEEDBACK_SIGNALS,
   ITEM_KINDS,
@@ -53,6 +64,8 @@ export {
   tierFor,
 } from "./types.ts";
 export type {
+  Block,
+  BlockKind,
   Candidate,
   Community,
   CommunityType,
