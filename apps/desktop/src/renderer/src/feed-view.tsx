@@ -1,5 +1,5 @@
 import type { Community } from "@malo/core";
-import { Heart, HeartSolid, Xmark } from "iconoir-react";
+import { Heart, HeartSolid, Plus, Xmark } from "iconoir-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import { malo } from "./api";
 import { PageBlocks } from "./page-blocks";
 import { CommunityMark } from "./icons";
+import { CommunityPreview } from "./community-preview";
 import { GalleryView } from "./gallery-view";
 import { LinkPreview } from "./link-preview";
 import type { CommunityView, FeedItem, TabDropPreview } from "./types";
@@ -70,10 +71,12 @@ export function FeedView({
     onChanged();
   }
 
+  const showPreview = !community && communities.length === 0 && items.length === 0;
+
   if (view === "gallery") {
     return (
       <ScrollArea data-tab-drop={acceptsTabDrop ? "" : undefined} className="min-h-0 flex-1">
-        <div className="flex items-start justify-between gap-4 px-8 pt-8 pb-2">
+        <div className="flex items-center justify-between gap-4 px-8 pt-8 pb-2">
           <div className="flex min-w-0 items-center gap-2">
             <CommunityMark emoji={community?.emoji ?? "🏠"} color={community?.color} className="size-14 rounded-2xl" emojiClassName="size-8" />
             <h1 className="min-w-0 font-heading text-2xl tracking-tight">{title}</h1>
@@ -87,10 +90,15 @@ export function FeedView({
               </TooltipTrigger>
               <TooltipContent>Details</TooltipContent>
             </Tooltip>
+          ) : showPreview ? (
+            <Button className="bg-neutral-700 text-background hover:bg-neutral-800" onClick={onCreate}>
+              <Plus data-icon="inline-start" />
+              New community
+            </Button>
           ) : null}
         </div>
-        {!community && communities.length === 0 && items.length === 0 ? (
-          <HomeEmpty onCreate={onCreate} fill />
+        {showPreview ? (
+          <CommunityPreview />
         ) : (
           <GalleryView
             communityId={community?.id ?? null}
@@ -197,15 +205,18 @@ export function FeedView({
   );
 }
 
-function HomeEmpty({ onCreate, fill = false }: { onCreate: () => void; fill?: boolean }) {
+function HomeEmpty({ onCreate }: { onCreate: () => void }) {
   return (
-    <Empty className={fill ? "min-h-[70vh] border-0" : "border"}>
+    <Empty className="border">
       <EmptyHeader>
         <EmptyTitle>No communities yet</EmptyTitle>
         <EmptyDescription>A community can be a person, a project, or something nearby.</EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
-        <Button onClick={onCreate}>New community</Button>
+        <Button className="bg-neutral-700 text-background hover:bg-neutral-800" onClick={onCreate}>
+          <Plus data-icon="inline-start" />
+          New community
+        </Button>
       </EmptyContent>
     </Empty>
   );

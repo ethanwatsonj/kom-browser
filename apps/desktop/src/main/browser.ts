@@ -358,6 +358,10 @@ export function shortcut(input: { meta?: boolean; control?: boolean; shift?: boo
 
 export async function askPermission(permission: string): Promise<boolean> {
   const quiet = new Set(["clipboard-sanitized-write", "fullscreen", "pointerLock"]);
+  // Sites such as X request motion sensors from several frames on every load.
+  // A desktop browser has no use for them, and each request was its own dialog.
+  const denied = new Set(["sensors", "accelerometer", "gyroscope", "magnetometer", "ambient-light-sensor"]);
+  if (denied.has(permission)) return false;
   if (quiet.has(permission)) return true;
   const choice = await dialog.showMessageBox({
     type: "question",

@@ -414,6 +414,7 @@ export function App() {
   const showPage = screen === "feed" && !pageOpen;
   const spaceColor = screen === "feed" && focus ? focus.color : null;
   const homeBackdrop = Boolean(settings?.homeBackdrop) && !focus && showPage && !showSpotlight && !creating;
+  const plainHome = !focus && showPage && !showSpotlight && !creating && !homeBackdrop;
   const acceptsTabDrop = Boolean(focus) && showPage && !showSpotlight && !creating;
   const dragging = dragTab ? (tabs.find((tab) => tab.id === dragTab.id) ?? dragTab) : null;
   const dropPreview = (dragging ? previewFromTab(dragging) : null) ?? heldPreview;
@@ -602,10 +603,10 @@ export function App() {
             )}
           </aside>
           <main
-            data-community-color={spaceColor && showPage ? spaceColor : undefined}
+            data-community-color={spaceColor && showPage ? spaceColor : plainHome ? "neutral" : undefined}
             className={cn(
               "flex min-h-0 min-w-0 flex-1",
-              spaceColor && showPage ? "community-page" : "bg-transparent",
+              (spaceColor && showPage) || plainHome ? "community-page" : "bg-transparent",
             )}
           >
           {pageOpen ? (

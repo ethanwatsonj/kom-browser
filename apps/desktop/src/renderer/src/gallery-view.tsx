@@ -1,5 +1,5 @@
 import { pageOrder, parseEntryKey, type Block, type Community, type PageLayout, type PagePreview } from "@malo/core";
-import { Heart, HeartSolid, Xmark } from "iconoir-react";
+import { Globe, Heart, HeartSolid, Xmark } from "iconoir-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -13,14 +13,13 @@ type Tile =
       kind: "link";
       url: string;
       title: string;
-      description: string;
       image: string;
       item: FeedItem | null;
       community: string;
       meta: string;
       date: string;
     }
-  | { id: string; kind: "note"; text: string; url: string; source: string };
+  | { id: string; kind: "note"; text: string; url: string; source: string; site: string };
 
 type LoadedPage = { id: string; blocks: Block[]; layout: PageLayout | null };
 
@@ -151,15 +150,12 @@ function DropTile({ preview }: { preview: TabDropPreview }) {
   const label = distinct(loaded?.title || preview.title, site) || preview.title;
   return (
     <div inert className={cn(shell, "pointer-events-none ring-2 ring-foreground/30")} aria-hidden>
-      {image ? (
+      {loaded === null ? (
+        <div className="aspect-[4/3] animate-pulse bg-neutral-200 motion-reduce:animate-none" />
+      ) : image ? (
         <img src={image} alt="" draggable={false} referrerPolicy="no-referrer" className="aspect-[4/3] w-full object-cover" />
-      ) : (
-        <div className={cn("flex aspect-[4/3] flex-col justify-end p-3", loaded === null && "bg-neutral-200")}>
-          <p className="line-clamp-2 text-sm font-medium">{label}</p>
-          <p className="truncate text-xs text-muted-foreground">{site}</p>
-        </div>
-      )}
-      {image ? <ImageCaption label={site} title={label} /> : null}
+      ) : null}
+      {loaded !== null ? <ImageCaption site={site} icon={loaded.icon} title={label} /> : null}
     </div>
   );
 }
@@ -179,7 +175,7 @@ function GalleryTile({
 }) {
   if (tile.kind === "image") return <ImageTile src={tile.src} label={tile.label} community={tile.community} />;
   if (tile.kind === "note") {
-    return <NoteTile text={tile.text} source={tile.source} onOpen={tile.url ? () => onOpenUrl(tile.url) : undefined} />;
+    return <NoteTile text={tile.text} source={tile.source} site={tile.site} onOpen={tile.url ? () => onOpenUrl(tile.url) : undefined} />;
   }
   const item = tile.item;
   return (
@@ -209,28 +205,28 @@ function ImageTile({ src, label, community }: { src: string; label: string; comm
           onError={() => setBroken(true)}
         />
       )}
-      {!broken ? <ImageCaption label={community} title={label} /> : null}
+      {!broken ? <ImageCaption community={community} title={label} /> : null}
     </figure>
   );
 }
 
-function NoteTile({ text, source, onOpen }: { text: string; source: string; onOpen?: () => void }) {
+function NoteTile({ text, source, site = "", onOpen }: { text: string; source: string; site?: string; onOpen?: () => void }) {
   if (!onOpen) {
     return (
       <div className={shell}>
-        <NoteBody text={text} source={source} />
+        <NoteBody text={text} source={source} site={site} />
       </div>
     );
   }
-  const label = text || source;
+  const label = text || site || source;
   return (
     <button type="button" className={cn(shell, "cursor-pointer text-left")} aria-label={label ? `Open ${label}` : "Open"} onClick={onOpen}>
-      <NoteBody text={text} source={source} />
+      <NoteBody text={text} source={source} site={site} />
     </button>
   );
 }
 
-function NoteBody({ text, source }: { text: string; source: string }) {
+function NoteBody({ text, source, site = "" }: { text: string; source: string; site?: string }) {
   const short = text.length > 0 && text.length < 90;
   return (
     <div className="p-4">
@@ -239,7 +235,13 @@ function NoteBody({ text, source }: { text: string; source: string }) {
           {text}
         </p>
       ) : null}
-      {source ? <p className={cn("text-xs text-muted-foreground", text && "mt-3")}>{source}</p> : null}
+      {source || site ? (
+        <p className={cn("text-xs text-muted-foreground", text && "mt-3")}>
+          {source}
+          {source && site ? " · " : null}
+          {site ? <span className="underline-offset-2 hover:underline">{site}</span> : null}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -264,16 +266,13 @@ function LinkTile({
   useEffect(() => setImageOk(true), [tile.url, tile.image]);
   useEffect(() => setSaved(liked), [liked]);
   const image = imageOk ? tile.image || preview?.image || "" : "";
-  const title = distinct(preview?.title || tile.title, preview?.site || host(tile.url));
   const site = preview?.site || host(tile.url);
-  const caption = title || site;
+  const label = distinct(preview?.title || tile.title, site);
   const loading = !tile.image && preview === null;
-  const fallback = title || tile.description || site;
-  const fallbackSource = [tile.community, tile.meta, fallback === site ? "" : site].filter(Boolean).join(" · ");
 
   return (
     <div className={cn(shell, "group")}>
-      <button type="button" className="block w-full cursor-pointer text-left" aria-label={`Open ${caption}`} onClick={onOpen}>
+      <button type="button" className="block w-full cursor-pointer text-left" aria-label={`Open ${label || site}`} onClick={onOpen}>
         {loading ? (
           <span className="block aspect-[4/3] w-full animate-pulse bg-neutral-200 motion-reduce:animate-none" />
         ) : image ? (
@@ -285,10 +284,10 @@ function LinkTile({
             className="block h-auto w-full"
             onError={() => setImageOk(false)}
           />
-        ) : (
-          <NoteBody text={fallback} source={fallbackSource} />
+        ) : null}
+        {loading ? null : (
+          <ImageCaption community={tile.community} site={site} icon={preview?.icon ?? ""} date={tile.date} title={label} detail={tile.meta} />
         )}
-        {image ? <ImageCaption label={tile.community} date={tile.date} title={caption} detail={tile.meta} /> : null}
       </button>
       {onLike && onSkip ? (
         <div className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
@@ -322,18 +321,50 @@ function LinkTile({
   );
 }
 
-function ImageCaption({ label, date = "", title, detail = "" }: { label: string; date?: string; title: string; detail?: string }) {
+function ImageCaption({
+  community = "",
+  site = "",
+  icon = "",
+  date = "",
+  title,
+  detail = "",
+}: {
+  community?: string;
+  site?: string;
+  icon?: string;
+  date?: string;
+  title: string;
+  detail?: string;
+}) {
   const when = date ? shortDate(date) : "";
-  if (!label && !when && !title && !detail) return null;
+  const [iconOk, setIconOk] = useState(true);
+  useEffect(() => setIconOk(true), [icon]);
+  if (!community && !site && !when && !title && !detail) return null;
   return (
     <span className="block px-3 py-2.5">
-      {label || when ? (
-        <span className="flex items-baseline gap-2 text-[11px] text-muted-foreground">
-          <span className="min-w-0 flex-1 truncate">{label}</span>
-          {when ? <time className="shrink-0">{when}</time> : null}
+      {community ? <span className="mb-1 block truncate text-xs text-muted-foreground">{community}</span> : null}
+      {title || when ? (
+        <span className="flex items-start gap-2">
+          {title ? <span className="line-clamp-2 min-w-0 flex-1 text-sm font-medium">{title}</span> : <span className="min-w-0 flex-1" />}
+          {when ? <time className="shrink-0 pt-0.5 text-xs text-muted-foreground">{when}</time> : null}
         </span>
       ) : null}
-      {title ? <span className="line-clamp-2 block text-sm font-medium">{title}</span> : null}
+      {site ? (
+        <span className={cn("flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground", (title || when || community) && "mt-1")}>
+          {icon && iconOk ? (
+            <img
+              src={icon}
+              alt=""
+              referrerPolicy="no-referrer"
+              className="size-3.5 shrink-0 rounded-sm"
+              onError={() => setIconOk(false)}
+            />
+          ) : (
+            <Globe className="size-3.5 shrink-0" />
+          )}
+          <span className="truncate underline-offset-2 hover:underline">{site}</span>
+        </span>
+      ) : null}
       {detail ? <span className="mt-0.5 block truncate text-xs text-muted-foreground">{detail}</span> : null}
     </span>
   );
@@ -427,28 +458,27 @@ function tileFromBlock(block: Block, communityName: string): Tile | null {
   }
   if (block.kind === "website") {
     if (!block.url) return null;
-    return linkTile(`block:${block.id}`, block.url, block.title, "", null, communityName);
+    return linkTile(`block:${block.id}`, block.url, block.title, null, communityName);
   }
   if (block.kind === "clip") {
     const text = block.text.trim();
-    if (!text && block.url) return linkTile(`block:${block.id}`, block.url, block.title, "", null, communityName);
+    if (!text && block.url) return linkTile(`block:${block.id}`, block.url, block.title, null, communityName);
     if (!text) return null;
-    return { id: `block:${block.id}`, kind: "note", text, url: block.url, source: joinLabel(communityName, block.url ? host(block.url) : "") };
+    return { id: `block:${block.id}`, kind: "note", text, url: block.url, source: communityName, site: block.url ? host(block.url) : "" };
   }
   const text = block.text.trim();
   if (!text) return null;
-  return { id: `block:${block.id}`, kind: "note", text, url: "", source: communityName };
+  return { id: `block:${block.id}`, kind: "note", text, url: "", source: communityName, site: "" };
 }
 
 function tileFromItem(item: FeedItem, communityName: string): Tile {
-  return linkTile(`item:${item.id}`, item.url, item.title, item.summary, item, communityName);
+  return linkTile(`item:${item.id}`, item.url, item.title, item, communityName);
 }
 
 function linkTile(
   id: string,
   url: string,
   title: string,
-  description: string,
   item: FeedItem | null,
   communityName: string,
 ): Extract<Tile, { kind: "link" }> {
@@ -458,17 +488,12 @@ function linkTile(
     kind: "link",
     url,
     title,
-    description,
     image: isDirectImage(url) ? url : "",
     item,
     community: communityName,
     meta,
     date: item ? item.eventDate || item.foundAt : "",
   };
-}
-
-function joinLabel(communityName: string, source: string): string {
-  return [communityName, source].filter(Boolean).join(" · ");
 }
 
 const EMPTY_PREVIEW: PagePreview = { title: "", description: "", image: "", video: "", icon: "", site: "" };

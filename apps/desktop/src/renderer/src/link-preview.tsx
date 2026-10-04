@@ -94,7 +94,7 @@ export function LinkPreview({
             ) : (
               <Globe className="size-3.5 shrink-0" />
             )}
-            <span className="truncate">{site}</span>
+            <span className="truncate underline-offset-2 hover:underline">{site}</span>
           </span>
           {title ? <span className="truncate text-sm font-medium">{title}</span> : null}
           {description ? <span className="line-clamp-2 text-sm text-muted-foreground">{description}</span> : null}

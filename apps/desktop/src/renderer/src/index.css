@@ -316,6 +316,11 @@ body {
   pointer-events: none;
 }
 
+.preview-swap[data-shown="false"] {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .setup-takeover {
   opacity: 0;
   filter: blur(12px);
@@ -420,6 +425,22 @@ body {
   }
 
   .pane-swap[data-dissolved="true"] {
+    transition:
+      opacity 220ms cubic-bezier(0.4, 0, 1, 1),
+      filter 220ms cubic-bezier(0.4, 0, 1, 1),
+      transform 220ms cubic-bezier(0.4, 0, 1, 1);
+  }
+
+  .preview-swap {
+    transition:
+      opacity 420ms cubic-bezier(0.16, 1, 0.3, 1),
+      filter 280ms cubic-bezier(0.16, 1, 0.3, 1),
+      transform 420ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .preview-swap[data-shown="false"] {
+    filter: blur(8px);
+    transform: scale(0.992);
     transition:
       opacity 220ms cubic-bezier(0.4, 0, 1, 1),
       filter 220ms cubic-bezier(0.4, 0, 1, 1),
