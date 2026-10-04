@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, session, shell, type Session } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, screen, session, shell, type Session } from "electron";
 import Database from "better-sqlite3";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -41,11 +41,15 @@ import { identityFor, proposeFor, refreshCommunity, writeProfileFor } from "./ag
 import { Browser, askPermission } from "./browser";
 import { Store } from "./db";
 import { isSecretName, secretStatus, setSecret } from "./secrets";
+import { parseWindowPlacement, windowFrame, windowMin, type WindowPlacement } from "./window-state";
 
 const running = new Set<string>();
 const profileTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const profileSeen = new Map<string, string>();
 let profileChain = Promise.resolve();
+let quitting = false;
+let launchSettled = false;
+let ignoreActivateUntil = 0;
 let store: Store;
 let browser: Browser;
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -99,15 +103,104 @@ function adoptLegacyLibrary() {
 }
 
 function windowBackground(): string {
-  return nativeTheme.shouldUseDarkColors ? "#121a2c" : "#fafafa";
+  return nativeTheme.shouldUseDarkColors ? "#121a2c" : "#f2f2f2";
 }
 
-function createWindow() {
+// electron-vite kills and relaunches the app on every main-process rebuild.
+// A new window shows itself and becomes the frontmost app. Remember whether
+// this dev session was already in front so a reload can stay out of the way.
+function devFocusPath(): string {
+  return path.join(app.getPath("userData"), "dev-focus.json");
+}
+
+function readDevFocus(): { ppid: number; focused: boolean } | null {
+  try {
+    const parsed = JSON.parse(readFileSync(devFocusPath(), "utf8")) as { ppid?: unknown; focused?: unknown };
+    if (typeof parsed.ppid !== "number" || typeof parsed.focused !== "boolean") return null;
+    return { ppid: parsed.ppid, focused: parsed.focused };
+  } catch {
+    return null;
+  }
+}
+
+function writeDevFocus(focused: boolean) {
+  if (!process.env.ELECTRON_RENDERER_URL || quitting) return;
+  try {
+    writeFileSync(devFocusPath(), JSON.stringify({ ppid: process.ppid, focused }));
+  } catch {
+    // A missing preference should not block the window from opening.
+  }
+}
+
+function windowStatePath(): string {
+  return path.join(app.getPath("userData"), "window-state.json");
+}
+
+function readWindowPlacement(): WindowPlacement | null {
+  try {
+    return parseWindowPlacement(JSON.parse(readFileSync(windowStatePath(), "utf8")));
+  } catch {
+    return null;
+  }
+}
+
+function writeWindowPlacement(win: BrowserWindow) {
+  if (win.isDestroyed()) return;
+  const restored = win.isMaximized() || win.isFullScreen() || win.isMinimized();
+  const bounds = restored ? win.getNormalBounds() : win.getBounds();
+  const placement: WindowPlacement = {
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+    maximized: win.isMaximized(),
+    fullscreen: win.isFullScreen(),
+  };
+  try {
+    writeFileSync(windowStatePath(), JSON.stringify(placement));
+  } catch {
+    // A missing preference should not block the window from closing.
+  }
+}
+
+function applySavedChrome(win: BrowserWindow) {
+  const frame = windowFrame(readWindowPlacement(), screen.getAllDisplays().map((display) => display.bounds));
+  if (frame.fullscreen) {
+    if (!win.isFullScreen()) win.setFullScreen(true);
+    return;
+  }
+  if (frame.maximized && !win.isMaximized()) win.maximize();
+}
+
+function rememberWindow(win: BrowserWindow) {
+  const save = () => writeWindowPlacement(win);
+  win.on("resized", save);
+  win.on("moved", save);
+  win.on("maximize", save);
+  win.on("unmaximize", save);
+  win.on("enter-full-screen", save);
+  win.on("leave-full-screen", save);
+  win.on("close", save);
+}
+
+function createWindow(options?: { focus?: boolean }) {
+  const dev = Boolean(process.env.ELECTRON_RENDERER_URL);
+  const previous = dev ? readDevFocus() : null;
+  const sameSession = previous?.ppid === process.ppid;
+  const stayBack = Boolean(dev && !options?.focus && previous && sameSession && !previous.focused);
+  // A process launch can emit activate while the window is still hidden.
+  // Dock clicks come later, after this window has settled.
+  if (dev && !options?.focus) ignoreActivateUntil = Date.now() + 800;
+  const frame = windowFrame(readWindowPlacement(), screen.getAllDisplays().map((display) => display.bounds));
+  const restoreChrome = !stayBack && (frame.maximized || frame.fullscreen);
   const win = new BrowserWindow({
-    width: 1280,
-    height: 860,
-    minWidth: 960,
-    minHeight: 640,
+    ...(frame.x !== undefined && frame.y !== undefined ? { x: frame.x, y: frame.y } : {}),
+    width: frame.width,
+    height: frame.height,
+    minWidth: windowMin.width,
+    minHeight: windowMin.height,
+    show: !dev && !restoreChrome,
+    focusable: !stayBack,
     titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 16, y: 16 },
     backgroundColor: windowBackground(),
@@ -118,7 +211,28 @@ function createWindow() {
       sandbox: true,
     },
   });
+  if (restoreChrome) applySavedChrome(win);
+  rememberWindow(win);
   nativeTheme.on("updated", () => win.setBackgroundColor(windowBackground()));
+  if (dev) {
+    win.on("focus", () => writeDevFocus(true));
+    win.on("blur", () => writeDevFocus(false));
+    win.once("ready-to-show", () => {
+      if (win.isDestroyed()) return;
+      ignoreActivateUntil = Date.now() + 500;
+      if (stayBack) {
+        writeDevFocus(false);
+        return;
+      }
+      win.setFocusable(true);
+      win.show();
+      writeDevFocus(true);
+    });
+  } else if (restoreChrome) {
+    win.once("ready-to-show", () => {
+      if (!win.isDestroyed()) win.show();
+    });
+  }
   win.webContents.on("before-input-event", (event, input) => {
     if (!(input.meta || input.control)) return;
     const key = input.key.toLowerCase();
@@ -250,7 +364,11 @@ function feed(communityId: string | null) {
       communityColor: community.color,
     }));
   });
-  rows.sort((a, b) => b.score - a.score || b.foundAt.localeCompare(a.foundAt));
+  rows.sort((a, b) =>
+    communityId
+      ? b.score - a.score || b.foundAt.localeCompare(a.foundAt) || a.id.localeCompare(b.id)
+      : b.foundAt.localeCompare(a.foundAt) || a.id.localeCompare(b.id),
+  );
   const focus = communityId ? store.community(communityId) : null;
   const digest = focus?.type === "connecting" ? digestItems(focus) : [];
   return { items: rows, digest };
@@ -358,6 +476,7 @@ app.whenReady().then(() => {
   });
   store = new Store(mainPath());
   createWindow();
+  launchSettled = true;
   registerIpc();
   void catchUp();
   setInterval(() => void catchUp(), 15 * 60 * 1000);
@@ -368,12 +487,33 @@ app.whenReady().then(() => {
   }
 });
 
+app.on("before-quit", () => {
+  quitting = true;
+  const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+  if (win) writeWindowPlacement(win);
+});
+
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 
 app.on("activate", () => {
-  if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  // Launching the process also emits activate. That must not undo a reload
+  // that intentionally left the window hidden.
+  if (!launchSettled || Date.now() < ignoreActivateUntil) return;
+  const windows = BrowserWindow.getAllWindows();
+  if (windows.length === 0) {
+    createWindow({ focus: true });
+    return;
+  }
+  for (const win of windows) {
+    win.setFocusable(true);
+    if (!win.isVisible()) {
+      applySavedChrome(win);
+      win.show();
+    }
+  }
+  writeDevFocus(true);
 });
 
 async function catchUp() {
@@ -575,12 +715,23 @@ function registerIpc() {
     store.deleteSuggestion(id);
   });
   ipcMain.handle("suggestion:dismiss", (_event, id: string) => store.deleteSuggestion(id));
-  ipcMain.handle("agent:refresh", async (_event, id: string) => {
+  ipcMain.handle("agent:refresh", async (event, id: string) => {
     const community = requireCommunity(id);
     if (running.has(id)) return { itemsFound: 0, costUsd: 0, errors: ["A refresh is already running."], stopped: false };
     running.add(id);
     try {
-      return await refreshCommunity(store, community);
+      return await refreshCommunity(store, community, (item) => {
+        const win = BrowserWindow.fromWebContents(event.sender);
+        if (!win || win.isDestroyed()) return;
+        win.webContents.send("feed:item", {
+          ...item,
+          liked: false,
+          communityName: community.name,
+          communityType: community.type,
+          communityEmoji: community.emoji,
+          communityColor: community.color,
+        });
+      });
     } finally {
       running.delete(id);
     }
@@ -644,7 +795,7 @@ function registerIpc() {
     });
   });
   ipcMain.handle("settings:set", (_event, input: { key: string; value: string }) => {
-    const allowed = new Set(["cost.perRunUsd", "cost.monthlyUsd", "location", "model.provider", "model.name"]);
+    const allowed = new Set(["cost.perRunUsd", "cost.monthlyUsd", "location", "model.provider", "model.name", "home.backdrop"]);
     if (!allowed.has(input.key)) throw new Error("Unknown setting.");
     store.setSetting(input.key, input.value);
     return settingsView();
@@ -793,6 +944,7 @@ function settingsView() {
     location: store.setting("location"),
     modelProvider: store.setting("model.provider"),
     modelName: store.setting("model.name"),
+    homeBackdrop: store.setting("home.backdrop") === "1",
     secrets: secretStatus(),
     version: app.getVersion(),
   };

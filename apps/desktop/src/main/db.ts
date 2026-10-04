@@ -78,6 +78,7 @@ export class Store {
     this.ensure("location", "");
     this.ensure("model.provider", "anthropic");
     this.ensure("model.name", "");
+    this.ensure("home.backdrop", "1");
   }
 
   private ensure(key: string, value: string) {

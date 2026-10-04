@@ -1,21 +1,21 @@
 import type { Community } from "@malo/core";
-import { Heart, HeartSolid, MoreHoriz } from "iconoir-react";
+import { Heart, HeartSolid, Xmark } from "iconoir-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useState } from "react";
-import { cn } from "@/lib/utils";
+import { useEffect, useState } from "react";
 import { malo } from "./api";
 import { PageBlocks } from "./page-blocks";
 import { CommunityMark } from "./icons";
+import { GalleryView } from "./gallery-view";
 import { LinkPreview } from "./link-preview";
-import type { FeedItem } from "./types";
+import type { CommunityView, FeedItem, TabDropPreview } from "./types";
 
 export function FeedView({
   community,
+  communities,
   items,
   digest,
   onOpen,
@@ -24,9 +24,17 @@ export function FeedView({
   onRefresh,
   onManage,
   onCreate,
+  onOpenCommunity,
   itemsReady,
+  arrivingId = null,
+  view,
+  dropPreview = null,
+  pageEpoch = 0,
+  acceptsTabDrop = false,
+  onPageLoaded,
 }: {
   community: Community | null;
+  communities: Community[];
   items: FeedItem[];
   digest: FeedItem[];
   onOpen: (item: FeedItem) => void;
@@ -35,10 +43,23 @@ export function FeedView({
   onRefresh: () => Promise<void>;
   onManage: () => void;
   onCreate: () => void;
+  onOpenCommunity: (communityId: string) => void;
   itemsReady: boolean;
+  arrivingId?: string | null;
+  view: CommunityView;
+  dropPreview?: TabDropPreview | null;
+  pageEpoch?: number;
+  acceptsTabDrop?: boolean;
+  onPageLoaded?: () => void;
 }) {
   const [refreshing, setRefreshing] = useState(false);
   const title = community?.name ?? "My Communities";
+
+  useEffect(() => {
+    if (!dropPreview) return;
+    const viewport = document.querySelector("[data-tab-drop] [data-slot='scroll-area-viewport']");
+    if (viewport instanceof HTMLElement) viewport.scrollTop = 0;
+  }, [dropPreview]);
 
   async function like(item: FeedItem) {
     await malo().feedback({ communityId: item.communityId, itemId: item.id, url: item.url, signal: "like" });
@@ -49,11 +70,52 @@ export function FeedView({
     onChanged();
   }
 
+  if (view === "gallery") {
+    return (
+      <ScrollArea data-tab-drop={acceptsTabDrop ? "" : undefined} className="min-h-0 flex-1">
+        <div className="flex items-start justify-between gap-4 px-8 pt-8 pb-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <CommunityMark emoji={community?.emoji ?? "🏠"} color={community?.color} className="size-14 rounded-2xl" emojiClassName="size-8" />
+            <h1 className="min-w-0 font-heading text-2xl tracking-tight">{title}</h1>
+          </div>
+          {community ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button variant="ghost" size="icon" aria-label="Details" onClick={onManage}>
+                  <DetailsDots className="size-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Details</TooltipContent>
+            </Tooltip>
+          ) : null}
+        </div>
+        {!community && communities.length === 0 && items.length === 0 ? (
+          <HomeEmpty onCreate={onCreate} fill />
+        ) : (
+          <GalleryView
+            communityId={community?.id ?? null}
+            communities={communities}
+            items={items}
+            itemsReady={itemsReady}
+            showCommunity={!community}
+            onOpenItem={onOpen}
+            onOpenUrl={onOpenUrl}
+            onLike={like}
+            onSkip={(item) => void skip(item).catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Could not skip that."))}
+            dropPreview={dropPreview}
+            epoch={pageEpoch}
+            onLoaded={onPageLoaded}
+          />
+        )}
+      </ScrollArea>
+    );
+  }
+
   return (
-    <ScrollArea className="min-h-0 flex-1">
+    <ScrollArea data-tab-drop={acceptsTabDrop ? "" : undefined} className="min-h-0 flex-1">
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-8 py-8">
         <div className="flex items-start justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-4">
+          <div className="flex min-w-0 items-center gap-2">
             <CommunityMark emoji={community?.emoji ?? "🏠"} color={community?.color} className="size-14 rounded-2xl" emojiClassName="size-8" />
             <h1 className="min-w-0 font-heading text-2xl tracking-tight">{title}</h1>
           </div>
@@ -62,7 +124,7 @@ export function FeedView({
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button variant="ghost" size="icon" aria-label="Details" onClick={onManage}>
-                    <MoreHoriz strokeWidth={2.5} className="size-4" />
+                    <DetailsDots className="size-4" />
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent>Details</TooltipContent>
@@ -75,22 +137,26 @@ export function FeedView({
                   void onRefresh().finally(() => setRefreshing(false));
                 }}
               >
-                {refreshing ? <Spinner data-icon="inline-start" /> : null}
+                {refreshing ? <NewsDance /> : null}
                 Look for news
               </Button>
             </div>
           ) : null}
         </div>
-        <div className={cn("flex flex-col gap-6", community && "pl-[4.5rem]")}>
+        <div className="flex flex-col gap-6">
           {community ? (
             <PageBlocks
               communityId={community.id}
               items={items}
               itemsReady={itemsReady}
+              arrivingId={arrivingId}
+              epoch={pageEpoch}
               onOpenUrl={onOpenUrl}
               onOpenItem={onOpen}
               onLike={like}
               onSkip={(item) => void skip(item).catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Could not skip that."))}
+              dropPreview={dropPreview}
+              onLoaded={onPageLoaded}
             />
           ) : null}
           {digest.length > 0 ? (
@@ -102,23 +168,14 @@ export function FeedView({
                   item={item}
                   showCommunity={!community}
                   onOpen={() => onOpen(item)}
+                  onOpenCommunity={() => onOpenCommunity(item.communityId)}
                   onLike={() => like(item)}
                   onSkip={() => void skip(item).catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Could not skip that."))}
                 />
               ))}
             </section>
           ) : null}
-          {!community && items.length === 0 ? (
-            <Empty className="border">
-              <EmptyHeader>
-                <EmptyTitle>No communities yet</EmptyTitle>
-                <EmptyDescription>A community can be a person, a project, or something nearby.</EmptyDescription>
-              </EmptyHeader>
-              <EmptyContent>
-                <Button onClick={onCreate}>New community</Button>
-              </EmptyContent>
-            </Empty>
-          ) : null}
+          {!community && items.length === 0 ? <HomeEmpty onCreate={onCreate} /> : null}
           {!community && items.length > 0 ? (
             <section className="flex flex-col gap-3">
               {items.map((item) => (
@@ -127,6 +184,7 @@ export function FeedView({
                   item={item}
                   showCommunity
                   onOpen={() => onOpen(item)}
+                  onOpenCommunity={() => onOpenCommunity(item.communityId)}
                   onLike={() => like(item)}
                   onSkip={() => void skip(item).catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Could not skip that."))}
                 />
@@ -139,16 +197,61 @@ export function FeedView({
   );
 }
 
+function HomeEmpty({ onCreate, fill = false }: { onCreate: () => void; fill?: boolean }) {
+  return (
+    <Empty className={fill ? "min-h-[70vh] border-0" : "border"}>
+      <EmptyHeader>
+        <EmptyTitle>No communities yet</EmptyTitle>
+        <EmptyDescription>A community can be a person, a project, or something nearby.</EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <Button onClick={onCreate}>New community</Button>
+      </EmptyContent>
+    </Empty>
+  );
+}
+
+function NewsDance() {
+  return (
+    <span className="news-dance" data-icon="inline-start" aria-hidden>
+      {Array.from({ length: 5 }, (_, i) => (
+        <span key={i} className="news-dance-arm">
+          <span className="news-dance-slot">
+            <span className="news-dance-dot" />
+          </span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function DetailsDots({ className }: { className?: string }) {
+  const dots = [
+    [6.5, 12],
+    [12, 12],
+    [17.5, 12],
+  ];
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden>
+      {dots.map(([cx, cy]) => (
+        <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="1.75" />
+      ))}
+    </svg>
+  );
+}
+
 function ItemBlock({
   item,
   showCommunity = false,
   onOpen,
+  onOpenCommunity,
   onLike,
   onSkip,
 }: {
   item: FeedItem;
   showCommunity?: boolean;
   onOpen: () => void;
+  onOpenCommunity?: () => void;
   onLike: () => Promise<void>;
   onSkip: () => void;
 }) {
@@ -157,40 +260,57 @@ function ItemBlock({
   return (
     <div className="flex flex-col gap-1">
       {showCommunity ? (
-        <span className="px-1 text-xs font-medium text-muted-foreground">{item.communityName}</span>
+        <button
+          type="button"
+          className="w-fit cursor-pointer rounded-sm px-1 text-left text-xs font-normal text-neutral-800 underline-offset-2 hover:text-foreground hover:underline"
+          onClick={onOpenCommunity}
+        >
+          {item.communityName}
+        </button>
       ) : null}
-      <LinkPreview url={item.url} title={item.title} description={item.summary} onOpen={onOpen} />
-      {when ? <p className="px-1 text-xs text-muted-foreground">{when}</p> : null}
-      <ItemActions
-        liked={liked}
-        onLike={() => {
-          if (liked) return;
-          setLiked(true);
-          void onLike().catch((error: unknown) => {
-            setLiked(false);
-            toast.error(error instanceof Error ? error.message : "Could not save that.");
-          });
-        }}
-        onSkip={onSkip}
-      />
+      <div className="group flex">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <LinkPreview url={item.url} title={item.title} description={item.summary} onOpen={onOpen} />
+          {when ? <p className="px-1 text-xs text-muted-foreground">{when}</p> : null}
+        </div>
+        <ItemActions
+          liked={liked}
+          onLike={() => {
+            if (liked) return;
+            setLiked(true);
+            void onLike().catch((error: unknown) => {
+              setLiked(false);
+              toast.error(error instanceof Error ? error.message : "Could not save that.");
+            });
+          }}
+          onSkip={onSkip}
+        />
+      </div>
     </div>
   );
 }
 
 function ItemActions({ liked, onLike, onSkip }: { liked: boolean; onLike: () => void; onSkip: () => void }) {
   return (
-    <div className="flex items-center gap-1">
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button variant="ghost" size="icon-sm" aria-label="More like this" aria-pressed={liked} onClick={onLike}>
-            {liked ? <HeartSolid className="text-rose-600" /> : <Heart />}
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>More like this</TooltipContent>
-      </Tooltip>
-      <Button variant="ghost" size="sm" onClick={onSkip}>
-        Skip
-      </Button>
+    <div className="ml-1 -mr-8 w-7 shrink-0">
+      <div className="flex flex-col items-center gap-0.5 pt-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-xs" aria-label="More like this" aria-pressed={liked} onClick={onLike}>
+              {liked ? <HeartSolid className="size-4 text-rose-600" /> : <Heart className="size-4" />}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="left">More like this</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-xs" aria-label="Skip" onClick={onSkip}>
+              <Xmark className="size-4" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="left">Skip</TooltipContent>
+        </Tooltip>
+      </div>
     </div>
   );
 }

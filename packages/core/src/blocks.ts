@@ -133,6 +133,12 @@ export function pageOrder(input: {
   return arranged([...pinned, ...fresh, ...rest, ...stray], pinned);
 }
 
+export function placeFirst(visual: string[], pinned: string[], key: string): Arranged {
+  const rest = visual.filter((entry) => entry !== key);
+  const kept = pinned.filter((entry) => entry !== key && rest.includes(entry));
+  return arranged([key, ...rest], [key, ...kept]);
+}
+
 export function moveEntry(visual: string[], pinned: string[], key: string, toIndex: number): Arranged {
   if (!visual.includes(key)) return arranged(visual, pinned);
   const pinCount = Math.min(pinned.filter((entry) => visual.includes(entry)).length, PIN_LIMIT);

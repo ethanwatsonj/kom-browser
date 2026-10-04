@@ -22,7 +22,7 @@ export function ColorPicker({ value, onChange }: { value: CommunityColor; onChan
             type="button"
             aria-label={COLOR_LABEL[color]}
             aria-pressed={value === color}
-            className={value === color ? "size-8 rounded-full" : "size-7 rounded-full"}
+            className="size-7 rounded-full"
             style={{
               backgroundColor: communityShade(color, 500),
               boxShadow: value === color ? `0 0 0 2px var(--background), 0 0 0 4px ${communityShade(color, 700)}` : undefined,

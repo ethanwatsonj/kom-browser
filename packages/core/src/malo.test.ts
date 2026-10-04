@@ -3,14 +3,14 @@ import test from "node:test";
 import { Budget, remainingBudget } from "./cost.ts";
 import { canonicalUrl } from "./canonical.ts";
 import { captureAllowed, isAutomationBlocked, isSensitiveUrl } from "./privacy.ts";
-import { cleanBlock, moveEntry, pageOrder, pinEntry, unpinEntry } from "./blocks.ts";
+import { cleanBlock, moveEntry, pageOrder, pinEntry, placeFirst, unpinEntry } from "./blocks.ts";
 import { parseCommunityFile, serializeCommunity } from "./community-file.ts";
 import { toIcs } from "./ics.ts";
 import { sourcesFromIdentity } from "./identity.ts";
 import { parseFeed } from "./parse-feed.ts";
 import { parseGithubReleases, parseGreenhouse, parseJsonLd } from "./parse-structured.ts";
 import { displayScore, isDue, offThePage, rankItems, upcomingEvents } from "./taste.ts";
-import { sweepCommunity, sweepSources, writeCommunityProfile } from "./agent.ts";
+import { communitySearchText, communitySeedUrls, cuesFromPage, sweepCommunity, sweepSources, writeCommunityProfile } from "./agent.ts";
 import { postsFromProfile, socialProfiles, workLinks } from "./site-pages.ts";
 import { applyCommunityProfile } from "./profile.ts";
 import { htmlSearchQuery, modelWebSearch, parseBrave, parseDuckDuckGo, parseSearchHits } from "./web-search.ts";
@@ -250,6 +250,66 @@ test("sweep dedupes, skips linkedin, and scores with a model", async () => {
   assert.ok(result.costUsd > 0);
 });
 
+test("a sweep reports each kept item before the next source is read", async () => {
+  const community = baseCommunity();
+  let feedReads = 0;
+  const reported: string[] = [];
+  const result = await sweepCommunity({
+    community,
+    sources: [{
+      id: "feed",
+      communityId: community.id,
+      kind: "rss",
+      tier: 1,
+      label: "Feed",
+      config: { url: "https://news.example/rss" },
+      health: "working",
+      confirmed: true,
+      lastError: null,
+    }],
+    existingUrls: [],
+    onItem: (item) => {
+      reported.push(item.url);
+      if (item.url === "https://paco.me") assert.equal(feedReads, 0);
+    },
+    model: {
+      id: "test-mini",
+      async complete() {
+        return {
+          text: JSON.stringify({
+            items: [{ url: "https://paco.me/", title: "Paco", summary: "Interface craft.", kind: "portfolio", score: 0.91 }],
+          }),
+          inputTokens: 10,
+          outputTokens: 10,
+        };
+      },
+    },
+    rates: { inputPerMillion: 0.15, outputPerMillion: 0.6 },
+    budget: new Budget(2),
+    ctx: {
+      fetch: async (input) => {
+        const url = String(input);
+        if (url.startsWith("https://news.example/")) {
+          feedReads += 1;
+          return new Response(
+            "<rss><channel><item><title>Later</title><link>https://news.example/later</link><description>Interface craft portfolio</description></item></channel></rss>",
+          );
+        }
+        return new Response("missing", { status: 404 });
+      },
+      search: {
+        id: "web",
+        async search() {
+          return [{ url: "https://paco.me/", title: "Paco", snippet: "Interfaces" }];
+        },
+      },
+    },
+  });
+  assert.equal(reported[0], "https://paco.me");
+  assert.ok(reported.includes("https://news.example/later"));
+  assert.equal(result.items.length, reported.length);
+});
+
 test("a sweep searches from the name, taste, and community page", async () => {
   const community = { ...baseCommunity(), name: "Ethan Watson", type: "people" as const, description: "Public work from one person." };
   let seen = "";
@@ -316,6 +376,148 @@ test("a sweep searches from the name, taste, and community page", async () => {
   assert.deepEqual(result.items.map((entry) => entry.url), ["https://ethan.example/about"]);
 });
 
+test("a sweep searches from the community profile when there are no sources", async () => {
+  const community = {
+    ...baseCommunity(),
+    name: "Ethan Watson",
+    type: "people" as const,
+    description: "Direct, unfiltered archive of **Ethan Watson**, a **product designer at McGraw Hill**. He posts case studies on his own site.",
+    taste: {
+      ...emptyTaste(),
+      about: "Direct, unfiltered archive of Ethan Watson, a product designer at McGraw Hill. He posts case studies on his own site.",
+    },
+  };
+  let seen = "";
+  const result = await sweepCommunity({
+    community,
+    sources: [],
+    blocks: [],
+    existingUrls: [],
+    model: {
+      id: "test-mini",
+      async complete() {
+        return {
+          text: 'Here are the scores:\n{"items":[{"url":"https://ethan.example","title":"","summary":"","kind":"website","score":"0.9"}]}',
+          inputTokens: 10,
+          outputTokens: 10,
+        };
+      },
+    },
+    rates: { inputPerMillion: 0.15, outputPerMillion: 0.6 },
+    budget: new Budget(2),
+    ctx: {
+      fetch: async () => new Response("missing", { status: 404 }),
+      search: {
+        id: "web",
+        async search(query: string) {
+          seen = query;
+          return [{ url: "https://ethan.example", title: "Ethan Watson", snippet: "Product designer at McGraw Hill." }];
+        },
+      },
+    },
+  });
+  assert.match(seen, /Community profile: Direct, unfiltered archive of Ethan Watson/);
+  assert.match(seen, /Look for: Ethan Watson; product designer at McGraw Hill/);
+  assert.equal(result.errors.length, 0);
+  assert.equal(result.items[0]?.url, "https://ethan.example");
+  assert.equal(result.items[0]?.score, 0.9);
+  assert.equal(result.items[0]?.kind, "post");
+  assert.equal(result.items[0]?.title, "Ethan Watson");
+});
+
+test("search follows the page, likes, and skips", () => {
+  const community = baseCommunity();
+  const blocks: Block[] = [
+    { id: "b", communityId: community.id, position: 0, kind: "website", text: "", url: "https://ethan.example", title: "" },
+  ];
+  const cues = cuesFromPage(
+    [
+      { url: "https://ethan.example/case", title: "SIMnet" },
+      { url: "https://ethan.example/old", title: "Furniture" },
+      { url: "https://x.com/ethanwatsup/status/1", title: "Snipsnap" },
+    ],
+    [
+      { url: "https://ethan.example/case", signal: "like" },
+      { url: "https://ethan.example/old", signal: "skip" },
+    ],
+  );
+  const text = communitySearchText(community, blocks, cues);
+  assert.match(text, /Already on the page:\nSnipsnap https:\/\/x.com\/ethanwatsup\/status\/1/);
+  assert.match(text, /Liked:\nSIMnet https:\/\/ethan.example\/case/);
+  assert.match(text, /Skipped:\nFurniture https:\/\/ethan.example\/old/);
+  assert.deepEqual(communitySeedUrls(community, blocks, cues).slice(0, 3), [
+    "https://ethan.example/case",
+    "https://x.com/ethanwatsup/status/1",
+    "https://ethan.example",
+  ]);
+});
+
+test("a found personal site is read for case studies, accounts, and tweets", async () => {
+  const community = {
+    ...baseCommunity(),
+    name: "Ethan Watson",
+    type: "people" as const,
+    description: "Ethan Watson's portfolio, case studies, and posts.",
+    taste: { ...emptyTaste(), about: "Ethan Watson's portfolio, case studies, and posts." },
+  };
+  const result = await sweepCommunity({
+    community,
+    sources: [],
+    blocks: [],
+    existingUrls: [],
+    model: {
+      id: "test-mini",
+      async complete() {
+        return {
+          text: JSON.stringify({
+            items: [
+              { url: "https://ethanwatsup.com", title: "Ethan Watson", summary: "Portfolio.", kind: "post", score: 0.9 },
+            ],
+          }),
+          inputTokens: 10,
+          outputTokens: 10,
+        };
+      },
+    },
+    rates: { inputPerMillion: 0.15, outputPerMillion: 0.6 },
+    budget: new Budget(2),
+    ctx: {
+      fetch: async (input) => {
+        const url = String(input);
+        if (url === "https://ethanwatsup.com") {
+          return new Response(
+            '<a href="./assignment-manager">SIMnet</a><a href="https://x.com/ethanwatsup">X</a><a href="https://github.com/ethanwatsonj">GitHub</a><a href="https://www.linkedin.com/in/ethanjwatson/">LinkedIn</a>',
+          );
+        }
+        if (url === "https://ethanwatsup.com/assignment-manager") {
+          return new Response("<h1>SIMnet Assignment Manager</h1><p>For 40,000+ faculty each semester, specialists were the only way to manage assignments.</p>");
+        }
+        if (url === "https://x.com/ethanwatsup") {
+          return new Response(
+            '<title>Ethan Watson (@ethanwatsup) / X</title><div data-href="/ethanwatsup/status/2101353815878377649"><div dir="auto">Been making my own screen capture tool, Snipsnap.</div></div>',
+          );
+        }
+        if (url === "https://github.com/ethanwatsonj") {
+          return new Response("<title>ethanwatsonj</title><meta name=\"description\" content=\"GitHub account.\">");
+        }
+        return new Response("missing", { status: 404 });
+      },
+      search: {
+        id: "web",
+        async search() {
+          return [{ url: "https://ethanwatsup.com/", title: "Ethan Watson", snippet: "Product designer portfolio." }];
+        },
+      },
+    },
+  });
+  const byUrl = new Map(result.items.map((entry) => [entry.url, entry]));
+  assert.equal(byUrl.get("https://ethanwatsup.com/assignment-manager")?.title, "SIMnet Assignment Manager");
+  assert.equal(byUrl.get("https://x.com/ethanwatsup")?.kind, "tweet");
+  assert.equal(byUrl.get("https://github.com/ethanwatsonj")?.kind, "post");
+  assert.match(byUrl.get("https://x.com/ethanwatsup/status/2101353815878377649")?.title ?? "", /Snipsnap/);
+  assert.equal(byUrl.has("https://www.linkedin.com/in/ethanjwatson"), false);
+});
+
 test("a sweep reads case studies and posts from the person's site", async () => {
   const community = { ...baseCommunity(), name: "Ethan Watson", type: "people" as const };
   const blocks: Block[] = [
@@ -364,6 +566,62 @@ test("a sweep reads case studies and posts from the person's site", async () => 
   assert.equal(byUrl.has("https://www.linkedin.com/in/ethanjwatson"), false);
 });
 
+test("a portfolio already on the page is opened for case studies, accounts, and tweets", async () => {
+  const community = { ...baseCommunity(), name: "Ethan Watson", type: "people" as const };
+  const fetched: string[] = [];
+  const result = await sweepCommunity({
+    community,
+    sources: [],
+    blocks: [],
+    cues: [{ url: "https://ethanwatsup.com/", title: "Ethan Watson", mark: "page" }],
+    existingUrls: ["https://ethanwatsup.com"],
+    model: {
+      id: "test-mini",
+      async complete() {
+        return { text: '{"items":[]}', inputTokens: 1, outputTokens: 1 };
+      },
+    },
+    rates: { inputPerMillion: 0.15, outputPerMillion: 0.6 },
+    budget: new Budget(2),
+    ctx: {
+      fetch: async (input) => {
+        const url = String(input);
+        fetched.push(url);
+        if (url === "https://ethanwatsup.com") {
+          return new Response(
+            '<title>Ethan Watson</title><a href="./assignment-manager">SIMnet</a><a href="./grabbit">Grabbit</a><a href="https://x.com/ethanwatsup">X</a><a href="https://github.com/ethanwatsonj">GitHub</a><a href="https://www.linkedin.com/in/ethanjwatson/">LinkedIn</a>',
+          );
+        }
+        if (url === "https://ethanwatsup.com/assignment-manager") {
+          return new Response("<h1>SIMnet Assignment Manager</h1><p>A case study about assignment tools for faculty.</p>");
+        }
+        if (url === "https://ethanwatsup.com/grabbit") {
+          return new Response("<h1>Grabbit</h1><p>Annotation and organization for designers.</p>");
+        }
+        if (url === "https://x.com/ethanwatsup") {
+          return new Response(
+            '<title>Ethan Watson (@ethanwatsup) / X</title><div data-href="/ethanwatsup/status/2101353815878377649"><div dir="auto">Been making my own screen capture tool, Snipsnap.</div></div>',
+          );
+        }
+        if (url === "https://github.com/ethanwatsonj") {
+          return new Response('<title>ethanwatsonj</title><meta name="description" content="GitHub account.">');
+        }
+        return new Response("missing", { status: 404 });
+      },
+      search: { id: "web", async search() { return []; } },
+    },
+  });
+  const byUrl = new Map(result.items.map((entry) => [entry.url, entry]));
+  assert.equal(byUrl.get("https://ethanwatsup.com/assignment-manager")?.title, "SIMnet Assignment Manager");
+  assert.equal(byUrl.get("https://ethanwatsup.com/grabbit")?.title, "Grabbit");
+  assert.equal(byUrl.get("https://x.com/ethanwatsup")?.kind, "tweet");
+  assert.equal(byUrl.get("https://github.com/ethanwatsonj")?.kind, "post");
+  assert.match(byUrl.get("https://x.com/ethanwatsup/status/2101353815878377649")?.title ?? "", /Snipsnap/);
+  assert.equal(byUrl.has("https://ethanwatsup.com"), false);
+  assert.equal(byUrl.has("https://www.linkedin.com/in/ethanjwatson"), false);
+  assert.equal(fetched.filter((url) => url === "https://ethanwatsup.com").length, 1);
+});
+
 test("a portfolio page yields its case studies and twitter account", () => {
   const html =
     '<a href="./about">About</a><a href="./archive">Archive</a><a href="./assignment-manager">Designing</a><a href="./grabbit">Grabbit</a><a href="https://x.com/ethanwatsup">X</a><a href="https://x.com/ethanwatsup/status/1">Post</a>';
@@ -372,6 +630,13 @@ test("a portfolio page yields its case studies and twitter account", () => {
     ["https://ethanwatsup.com/assignment-manager", "https://ethanwatsup.com/grabbit"],
   );
   assert.deepEqual(socialProfiles(html, "https://ethanwatsup.com"), ["https://x.com/ethanwatsup"]);
+  assert.deepEqual(
+    socialProfiles(
+      `${html}<a href="https://github.com/ethanwatsonj">GitHub</a><a href="https://github.com/features">Features</a>`,
+      "https://ethanwatsup.com",
+    ),
+    ["https://x.com/ethanwatsup", "https://github.com/ethanwatsonj"],
+  );
   const posts = postsFromProfile(
     '<div data-href="/ethanwatsup/status/99"><div dir="auto">Sep 19</div><div dir="auto">Finally shipped the zoom tool.</div></div>',
     "https://x.com/ethanwatsup",
@@ -540,7 +805,19 @@ test("a similar-page search looks up the site, and a community search keeps the 
   assert.equal(htmlSearchQuery("Ethan Watson"), "Ethan Watson");
   assert.equal(
     htmlSearchQuery('Name: "Ethan Watson"\nCommunity profile: Direct archive of case studies and posts\nPage:\nhttps://ethanwatsup.com'),
-    "Ethan Watson ethanwatsup.com",
+    "Ethan Watson Direct archive of case studies and posts ethanwatsup.com",
+  );
+  assert.equal(
+    htmlSearchQuery(
+      'Name: "Ethan Watson"\nCommunity profile: Direct, unfiltered archive of Ethan Watson, a product designer at McGraw Hill. He has a twitter account.\nLook for: product designer at McGraw Hill; case studies',
+    ),
+    "Ethan Watson product designer at McGraw Hill case studies",
+  );
+  assert.equal(
+    htmlSearchQuery(
+      "Name: Product Design Portfolios\nCommunity profile: Find personal sites of interface designers. Leave out galleries and listicles.\nLook for: personal sites of interface designers; a case study of interface work",
+    ),
+    "personal sites of interface designers a case study of interface work",
   );
 });
 
@@ -750,4 +1027,22 @@ test("page order pins three and puts new info under them", () => {
   const unpinned = unpinEntry(pinned.visual, pinned.pinned, "block:b1");
   assert.deepEqual(unpinned.pinned, []);
   assert.equal(unpinned.visual[0], "block:b1");
+});
+
+test("a page dropped from a tab lands first", () => {
+  const open = placeFirst(["block:a", "item:b"], ["block:a"], "block:new");
+  assert.deepEqual(open.visual, ["block:new", "block:a", "item:b"]);
+  assert.deepEqual(open.pinned, ["block:new", "block:a"]);
+
+  const full = placeFirst(["a", "b", "c", "d"], ["a", "b", "c"], "e");
+  assert.deepEqual(full.visual, ["e", "a", "b", "c", "d"]);
+  assert.deepEqual(full.pinned, ["e", "a", "b"]);
+
+  const again = pageOrder({
+    blocks: [{ id: "new" }, { id: "a" }],
+    items: [{ id: "b", foundAt: "2026-01-01T00:00:00.000Z" }],
+    layout: open,
+  });
+  assert.deepEqual(again.visual, open.visual);
+  assert.deepEqual(again.pinned, open.pinned);
 });

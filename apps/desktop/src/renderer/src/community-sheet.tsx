@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Community } from "@malo/core";
 import { toast } from "sonner";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -137,44 +136,6 @@ export function CommunitySheet({
                 }}
               />
               <div className="flex flex-col gap-2">
-                <h3 className="text-sm font-semibold">Sources</h3>
-                {detail.sources.map((source) => (
-                  <div key={source.id} className="flex w-full min-w-0 items-start justify-between gap-2 rounded-lg border px-3 py-2">
-                    <div className="min-w-0">
-                      <p className="truncate text-sm">{source.label}</p>
-                      <p className="truncate text-xs text-muted-foreground">{source.lastError || source.kind}</p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <Badge variant={source.health === "working" ? "secondary" : source.health === "degraded" ? "outline" : "destructive"}>
-                        {source.health}
-                      </Badge>
-                      <Button variant="ghost" size="sm" onClick={() => void malo().deleteSource(source.id).then(() => malo().community(community.id).then(setDetail))}>
-                        Remove
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-                <AddSource communityId={community.id} onAdded={() => void malo().community(community.id).then(setDetail)} />
-              </div>
-              {detail.suggestions.length > 0 ? (
-                <div className="flex flex-col gap-2">
-                  <h3 className="text-sm font-semibold">To check</h3>
-                  {detail.suggestions.map((suggestion) => (
-                    <div key={suggestion.id} className="flex items-center justify-between gap-2">
-                      <p className="truncate text-sm">{suggestion.label}</p>
-                      <div className="flex gap-1">
-                        <Button size="sm" variant="outline" onClick={() => void malo().acceptSuggestion(suggestion.id).then(() => malo().community(community.id).then(setDetail))}>
-                          Add
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={() => void malo().dismissSuggestion(suggestion.id).then(() => malo().community(community.id).then(setDetail))}>
-                          Skip
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-              <div className="flex flex-col gap-2">
                 <h3 className="text-sm font-semibold">Runs</h3>
                 {detail.runs.length === 0 ? <p className="text-sm text-muted-foreground">No runs yet.</p> : null}
                 {detail.runs.map((run) => (
@@ -214,7 +175,7 @@ export function CommunitySheet({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Delete {community?.name}?</DialogTitle>
-            <DialogDescription>The feed, sources, and feedback for this community are removed from this Mac.</DialogDescription>
+            <DialogDescription>The page and feedback for this community are removed from this Mac.</DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button
@@ -237,48 +198,3 @@ export function CommunitySheet({
   );
 }
 
-function AddSource({ communityId, onAdded }: { communityId: string; onAdded: () => void }) {
-  const [kind, setKind] = useState("rss");
-  const [label, setLabel] = useState("");
-  const [value, setValue] = useState("");
-  return (
-    <form
-      className="flex flex-col gap-2"
-      onSubmit={(event) => {
-        event.preventDefault();
-        const config =
-          kind === "github" ? { repo: value } : kind === "greenhouse" || kind === "ashby" ? { board: value } : kind === "lever" ? { site: value } : { url: value };
-        void malo()
-          .saveSource({ communityId, kind, label: label || value, config })
-          .then(() => {
-            setLabel("");
-            setValue("");
-            onAdded();
-          })
-          .catch((error: Error) => toast.error(error.message));
-      }}
-    >
-      <div className="flex gap-2">
-        <Select value={kind} onValueChange={setKind}>
-          <SelectTrigger>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              <SelectItem value="rss">RSS</SelectItem>
-              <SelectItem value="github">GitHub</SelectItem>
-              <SelectItem value="greenhouse">Greenhouse</SelectItem>
-              <SelectItem value="lever">Lever</SelectItem>
-              <SelectItem value="ashby">Ashby</SelectItem>
-              <SelectItem value="jsonld">Page</SelectItem>
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-        <Input value={value} onChange={(event) => setValue(event.target.value)} placeholder="URL or board" aria-label="Source value" />
-      </div>
-      <Button type="submit" variant="outline" disabled={!value.trim()}>
-        Add source
-      </Button>
-    </form>
-  );
-}

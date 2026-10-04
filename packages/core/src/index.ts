@@ -1,5 +1,5 @@
-export { sweepCommunity, sweepSources, readSource, proposeSources, proposeIdentity, writeCommunityProfile, discoverFeed } from "./agent.ts";
-export type { ProposedSource, ScoredCandidate, SweepResult, ReadContext, SourceUpdate } from "./agent.ts";
+export { cuesFromPage, sweepCommunity, sweepSources, readSource, proposeSources, proposeIdentity, writeCommunityProfile, discoverFeed } from "./agent.ts";
+export type { PageCue, ProposedSource, ScoredCandidate, SweepResult, ReadContext, SourceUpdate } from "./agent.ts";
 export {
   PIN_LIMIT,
   blockKey,
@@ -11,6 +11,7 @@ export {
   pageInformsProfile,
   pageOrder,
   parseEntryKey,
+  placeFirst,
   pinEntry,
   unpinEntry,
 } from "./blocks.ts";

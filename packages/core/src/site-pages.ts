@@ -17,6 +17,43 @@ const UTILITY = new Set([
   "sitemap",
 ]);
 
+const GITHUB_SKIP = new Set([
+  "about",
+  "account",
+  "apps",
+  "codespaces",
+  "collections",
+  "copilot",
+  "customer-stories",
+  "education",
+  "enterprise",
+  "events",
+  "explore",
+  "features",
+  "github",
+  "issues",
+  "login",
+  "marketplace",
+  "new",
+  "nonprofit",
+  "notifications",
+  "open-source",
+  "orgs",
+  "organizations",
+  "pricing",
+  "pull",
+  "readme",
+  "search",
+  "security",
+  "settings",
+  "signup",
+  "site",
+  "sponsors",
+  "team",
+  "topics",
+  "trending",
+]);
+
 const SKIP_HANDLES = new Set([
   "home",
   "intent",
@@ -57,7 +94,7 @@ export function socialProfiles(html: string, pageUrl: string): string[] {
     const url = profileUrl(anchor.href, pageUrl);
     if (!url || found.includes(url)) continue;
     found.push(url);
-    if (found.length >= 2) break;
+    if (found.length >= 4) break;
   }
   return found;
 }
@@ -145,11 +182,18 @@ function profileUrl(href: string, base: string): string | null {
     return null;
   }
   const host = hostKey(parsed.hostname);
-  if (host !== "x.com" && host !== "twitter.com") return null;
-  const handle = parsed.pathname.split("/").filter(Boolean)[0]?.toLowerCase() ?? "";
-  if (!/^[a-z0-9_]{1,15}$/.test(handle) || SKIP_HANDLES.has(handle)) return null;
-  if (parsed.pathname.split("/").filter(Boolean).length !== 1) return null;
-  return `https://x.com/${handle}`;
+  const parts = parsed.pathname.split("/").filter(Boolean);
+  const handle = parts[0]?.toLowerCase() ?? "";
+  if (parts.length !== 1 || !handle) return null;
+  if (host === "x.com" || host === "twitter.com") {
+    if (!/^[a-z0-9_]{1,15}$/.test(handle) || SKIP_HANDLES.has(handle)) return null;
+    return `https://x.com/${handle}`;
+  }
+  if (host === "github.com") {
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/.test(handle) || GITHUB_SKIP.has(handle)) return null;
+    return `https://github.com/${handle}`;
+  }
+  return null;
 }
 
 function handleOf(profileUrlValue: string): string {

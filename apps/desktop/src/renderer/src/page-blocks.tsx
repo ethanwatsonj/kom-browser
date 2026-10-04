@@ -11,7 +11,7 @@ import {
   type BlockKind,
   type PageLayout,
 } from "@malo/core";
-import { Globe, Heart, HeartSolid, MediaImage, Pin, Plus, Quote, Text } from "iconoir-react";
+import { Globe, Heart, HeartSolid, MediaImage, Pin, PinSolid, Plus, Quote, Text, Xmark } from "iconoir-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
@@ -30,7 +30,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { malo } from "./api";
 import { LinkPreview } from "./link-preview";
-import type { FeedItem } from "./types";
+import type { FeedItem, TabDropPreview } from "./types";
 
 const plainField =
   "border-transparent bg-transparent px-1 shadow-none focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent";
@@ -46,20 +46,26 @@ export function PageBlocks({
   communityId,
   items,
   itemsReady,
+  arrivingId = null,
   epoch = 0,
   onOpenUrl,
   onOpenItem,
   onLike,
   onSkip,
+  dropPreview = null,
+  onLoaded,
 }: {
   communityId: string;
   items: FeedItem[];
   itemsReady: boolean;
+  arrivingId?: string | null;
   epoch?: number;
   onOpenUrl: (url: string) => void;
   onOpenItem: (item: FeedItem) => void;
   onLike: (item: FeedItem) => Promise<void>;
   onSkip: (item: FeedItem) => void;
+  dropPreview?: TabDropPreview | null;
+  onLoaded?: () => void;
 }) {
   const [blocks, setBlocks] = useState<Block[] | null>(null);
   const [layout, setLayout] = useState<PageLayout | null>(null);
@@ -73,6 +79,8 @@ export function PageBlocks({
   const loadedFor = useRef<string | null>(null);
   const dragKeyRef = useRef<string | null>(null);
   const overKeyRef = useRef<string | null>(null);
+  const onLoadedRef = useRef(onLoaded);
+  onLoadedRef.current = onLoaded;
   const communityRef = useRef(communityId);
   communityRef.current = communityId;
 
@@ -117,9 +125,12 @@ export function PageBlocks({
         publish(communityId, next);
         setLayout(saved);
         setLayoutReady(true);
+        if (epoch > 0) onLoadedRef.current?.();
       })
       .catch((error: unknown) => {
-        if (!cancelled) fail(error);
+        if (cancelled) return;
+        fail(error);
+        if (epoch > 0) onLoadedRef.current?.();
       });
     return () => {
       cancelled = true;
@@ -274,7 +285,14 @@ export function PageBlocks({
     });
   }
 
-  if (!blocks || !layoutReady || !itemsReady) return null;
+  if (!blocks || !layoutReady || !itemsReady) {
+    if (!dropPreview) return null;
+    return (
+      <div className="flex flex-col gap-3">
+        <TabDropCard preview={dropPreview} />
+      </div>
+    );
+  }
   const arranged = pageOrder({ blocks, items: pageItems, layout });
   const blockById = new Map(blocks.map((block) => [block.id, block]));
   const itemById = new Map(pageItems.map((item) => [item.id, item]));
@@ -283,6 +301,7 @@ export function PageBlocks({
 
   return (
     <div className="flex flex-col gap-3">
+      {dropPreview ? <TabDropCard preview={dropPreview} /> : null}
       {arranged.visual.length === 0 ? (
         <button
           type="button"
@@ -325,12 +344,27 @@ export function PageBlocks({
           if (parsed?.kind === "item") {
             const item = itemById.get(parsed.id);
             if (!item) return null;
-            return <ItemRow key={key} {...shared} item={item} onOpen={() => onOpenItem(item)} onLike={() => onLike(item)} onSkip={() => onSkip(item)} />;
+            const arriving = arrivingId === item.id;
+            return (
+              <div key={key} className={cn("news-in", arriving && "is-arriving")}>
+                <div>
+                  <ItemRow {...shared} item={item} onOpen={() => onOpenItem(item)} onLike={() => onLike(item)} onSkip={() => onSkip(item)} />
+                </div>
+              </div>
+            );
           }
           return null;
         })
       )}
       <AddMenu onAdd={(kind) => void insert(kind, lastKey).catch(fail)} />
+    </div>
+  );
+}
+
+function TabDropCard({ preview }: { preview: TabDropPreview }) {
+  return (
+    <div inert aria-hidden className="pointer-events-none overflow-hidden rounded-lg ring-2 ring-foreground/30">
+      <LinkPreview url={preview.url} title={preview.title} onOpen={() => undefined} />
     </div>
   );
 }
@@ -680,10 +714,12 @@ function EntryShell({
   onDragOver,
   onDragEnd,
   onPin,
+  pinAside = false,
   menu,
   children,
 }: EntryChrome & {
   rowRef?: RefObject<HTMLDivElement | null>;
+  pinAside?: boolean;
   menu?: ReactNode;
   children: ReactNode;
 }) {
@@ -729,13 +765,13 @@ function EntryShell({
       className={cn("group flex", dragging && "opacity-40", over && "rounded-lg bg-neutral-200/70")}
     >
       <div className="relative -ml-8 mr-1 w-7 shrink-0">
-        {pinned ? (
+        {pinned && !pinAside ? (
           <Pin
-            className="pointer-events-none absolute top-1.5 left-1/2 size-3.5 -translate-x-1/2 text-muted-foreground group-hover:opacity-0 group-focus-within:opacity-0 group-has-data-[state=open]:opacity-0"
+            className="pointer-events-none absolute top-1.5 left-1/2 size-3.5 -translate-x-1/2 text-muted-foreground transition-opacity duration-100 ease-out group-hover:opacity-0 group-focus-within:opacity-0 group-has-data-[state=open]:opacity-0"
             aria-hidden
           />
         ) : null}
-        <div className="flex flex-col items-center gap-0.5 pt-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-has-data-[state=open]:opacity-100">
+        <div className="flex flex-col items-center gap-0.5 pt-0.5 opacity-0 transition-opacity duration-100 ease-out group-hover:opacity-100 group-focus-within:opacity-100 group-has-data-[state=open]:opacity-100">
           <DropdownMenu open={open} onOpenChange={setOpen}>
             <DropdownMenuTrigger asChild>
               <Button
@@ -757,12 +793,14 @@ function EntryShell({
             </DropdownMenuTrigger>
             <DropdownMenuContent>
               {menu}
-              {menu ? <DropdownMenuSeparator /> : null}
-              <DropdownMenuGroup>
-                <DropdownMenuItem disabled={!pinned && pinFull} onSelect={() => onPin(!pinned)}>
-                  {pinned ? "Unpin" : "Pin to top"}
-                </DropdownMenuItem>
-              </DropdownMenuGroup>
+              {menu && !pinAside ? <DropdownMenuSeparator /> : null}
+              {pinAside ? null : (
+                <DropdownMenuGroup>
+                  <DropdownMenuItem disabled={!pinned && pinFull} onSelect={() => onPin(!pinned)}>
+                    {pinned ? "Unpin" : "Pin"}
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -777,6 +815,9 @@ function ItemRow({
   onOpen,
   onLike,
   onSkip,
+  pinned,
+  pinFull,
+  onPin,
   ...chrome
 }: EntryChrome & {
   item: FeedItem;
@@ -789,6 +830,10 @@ function ItemRow({
   return (
     <EntryShell
       {...chrome}
+      pinned={pinned}
+      pinFull={pinFull}
+      onPin={onPin}
+      pinAside
       menu={
         <DropdownMenuGroup>
           <DropdownMenuItem variant="destructive" onSelect={onSkip}>
@@ -800,12 +845,29 @@ function ItemRow({
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <LinkPreview url={item.url} title={item.title} description={item.summary} onOpen={onOpen} />
         {when ? <p className="px-1 text-xs text-muted-foreground">{when}</p> : null}
-        <div className="flex items-center gap-1">
+      </div>
+      <div className="ml-1 -mr-8 w-7 shrink-0">
+        <div className="flex flex-col items-center gap-0.5 pt-0.5 opacity-0 transition-opacity duration-100 ease-out group-hover:opacity-100 group-focus-within:opacity-100">
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
                 variant="ghost"
-                size="icon-sm"
+                size="icon-xs"
+                aria-label={pinned ? "Unpin" : "Pin"}
+                aria-pressed={pinned}
+                disabled={!pinned && pinFull}
+                onClick={() => onPin(!pinned)}
+              >
+                {pinned ? <PinSolid className="size-4" /> : <Pin className="size-4" />}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="left">{pinned ? "Unpin" : pinFull ? "You can pin three things." : "Pin"}</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-xs"
                 aria-label="More like this"
                 aria-pressed={liked}
                 onClick={() => {
@@ -817,14 +879,19 @@ function ItemRow({
                   });
                 }}
               >
-                {liked ? <HeartSolid className="text-rose-600" /> : <Heart />}
+                {liked ? <HeartSolid className="size-4 text-rose-600" /> : <Heart className="size-4" />}
               </Button>
             </TooltipTrigger>
-            <TooltipContent>More like this</TooltipContent>
+            <TooltipContent side="left">More like this</TooltipContent>
           </Tooltip>
-          <Button variant="ghost" size="sm" onClick={onSkip}>
-            Skip
-          </Button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" size="icon-xs" aria-label="Skip" onClick={onSkip}>
+                <Xmark className="size-4" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="left">Skip</TooltipContent>
+          </Tooltip>
         </div>
       </div>
     </EntryShell>

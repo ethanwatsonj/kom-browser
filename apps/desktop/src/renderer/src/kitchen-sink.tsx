@@ -79,6 +79,7 @@ export function KitchenSink() {
         <div className="flex flex-wrap gap-4">
           {(
             [
+              ["xs", "rounded-xs"],
               ["sm", "rounded-sm"],
               ["md", "rounded-md"],
               ["lg", "rounded-lg"],

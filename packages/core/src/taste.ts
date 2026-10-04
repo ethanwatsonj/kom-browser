@@ -22,7 +22,9 @@ export function cosine(a: number[], b: number[]): number {
 
 export function heuristicScore(taste: TasteProfile, title: string, summary: string): number {
   const haystack = `${title} ${summary}`.toLowerCase();
-  const wanted = [...new Set([...tokens(taste.about), ...taste.include.flatMap((line) => tokens(line))])];
+  const about = taste.about.trim();
+  const lead = about.split(/(?<=[.!?])\s+/).find((part) => tokens(part).length > 0) ?? about;
+  const wanted = [...new Set([...tokens(lead), ...taste.include.flatMap((line) => tokens(line))])];
   let hits = 0;
   for (const token of wanted) {
     if (haystack.includes(token)) hits += 1;

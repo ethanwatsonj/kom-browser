@@ -1,10 +1,11 @@
 import { useEffect, useState, type RefObject } from "react";
-import { NavArrowLeft, NavArrowRight, Refresh, Search } from "iconoir-react";
+import { List, NavArrowLeft, NavArrowRight, Refresh, Search, ViewGrid } from "iconoir-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { malo } from "./api";
-import type { TabState } from "./types";
+import type { CommunityView, TabState } from "./types";
 
 const noDrag = "[-webkit-app-region:no-drag]";
 
@@ -16,6 +17,9 @@ export function BrowserBar({
   onFindOpen,
   onNavigate,
   onShowPage,
+  view,
+  showView,
+  onView,
 }: {
   tab: TabState | null;
   addressRef: RefObject<HTMLInputElement | null>;
@@ -24,6 +28,9 @@ export function BrowserBar({
   onFindOpen: (open: boolean) => void;
   onNavigate: (address: string) => void;
   onShowPage: () => void;
+  view: CommunityView;
+  showView: boolean;
+  onView: (view: CommunityView) => void;
 }) {
   const url = tab?.url ?? "";
   const [focused, setFocused] = useState(false);
@@ -113,6 +120,7 @@ export function BrowserBar({
         </form>
         {title && !focused ? <p className="min-w-0 shrink truncate text-sm">{title}</p> : null}
         {focused ? null : <div className="min-w-2 flex-1" />}
+        {showView ? <ViewSwitch view={view} onView={onView} /> : null}
         <Button
           variant="ghost"
           size="icon-sm"
@@ -127,6 +135,15 @@ export function BrowserBar({
         >
           <Search />
         </Button>
+        <span
+          aria-hidden
+          className={cn(
+            "flex size-7 items-center justify-center rounded-full bg-muted text-[10px] font-medium text-foreground",
+            noDrag,
+          )}
+        >
+          EW
+        </span>
       </div>
       {findOpen && tab ? (
         <form
@@ -152,6 +169,40 @@ export function BrowserBar({
           </Button>
         </form>
       ) : null}
+    </div>
+  );
+}
+
+function ViewSwitch({ view, onView }: { view: CommunityView; onView: (view: CommunityView) => void }) {
+  const options = [
+    { value: "gallery" as const, label: "Gallery", icon: ViewGrid },
+    { value: "page" as const, label: "List", icon: List },
+  ];
+  return (
+    <div role="group" aria-label="Community view" className={cn("flex h-7 shrink-0 items-center rounded-full bg-neutral-400 p-0.5", noDrag)}>
+      {options.map((option) => {
+        const selected = view === option.value;
+        return (
+          <Tooltip key={option.value}>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label={option.label}
+                aria-pressed={selected}
+                className={cn(
+                  "flex size-6 items-center justify-center rounded-full text-muted-foreground",
+                  noDrag,
+                  selected ? "bg-card text-foreground shadow-sm" : "hover:text-foreground",
+                )}
+                onClick={() => onView(option.value)}
+              >
+                <option.icon className="size-3.5" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>{option.label}</TooltipContent>
+          </Tooltip>
+        );
+      })}
     </div>
   );
 }

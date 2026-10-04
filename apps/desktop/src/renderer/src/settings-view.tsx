@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { malo } from "./api";
 import { Wordmark } from "./wordmark";
@@ -13,6 +14,7 @@ import type { Settings } from "./types";
 export const SETTINGS_SECTIONS = [
   ["keys", "Keys"],
   ["caps", "Caps"],
+  ["overall", "Overall"],
   ["browser", "Browser"],
   ["about", "About"],
   ["sink", "Kitchen sink"],
@@ -93,6 +95,21 @@ export function SettingsView({
                 <Input id="home" defaultValue={settings.location} onBlur={(event) => void save("location", event.target.value)} />
               </Field>
             </FieldGroup>
+        ) : null}
+        {section === "overall" ? (
+          <FieldGroup>
+            <Field orientation="horizontal" className="items-start">
+              <Switch
+                id="home-backdrop"
+                checked={settings.homeBackdrop}
+                onCheckedChange={(checked) => void save("home.backdrop", checked ? "1" : "0")}
+              />
+              <FieldContent>
+                <FieldLabel htmlFor="home-backdrop">Painting</FieldLabel>
+                <FieldDescription>The landscape behind My Communities.</FieldDescription>
+              </FieldContent>
+            </Field>
+          </FieldGroup>
         ) : null}
         {section === "browser" ? (
           <div className="flex flex-col gap-4">

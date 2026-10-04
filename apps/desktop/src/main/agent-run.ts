@@ -13,12 +13,14 @@ import {
   proposeSources,
   remainingBudget,
   sourcesFromIdentity,
+  cuesFromPage,
   sweepCommunity,
   sweepSources,
   usageCost,
   writeCommunityProfile,
   type Block,
   type Community,
+  type Item,
   type LanguageModel,
   type SearchProvider,
 } from "@malo/core";
@@ -123,7 +125,7 @@ function metered(model: LanguageModel, budget: Budget) {
   };
 }
 
-export async function refreshCommunity(store: Store, community: Community) {
+export async function refreshCommunity(store: Store, community: Community, onItem?: (item: Item) => void) {
   const startedAt = new Date().toISOString();
   const budget = budgetFor(store);
   if (!budget.canSpend()) {
@@ -142,10 +144,13 @@ export async function refreshCommunity(store: Store, community: Community) {
   }
   const model = buildModel(store);
   const sources = sweepSources(community, store.sources(community.id));
+  let clock = Date.now();
+  let retired = false;
   const result = await sweepCommunity({
     community,
     sources,
     blocks: store.blocks(community.id),
+    cues: cuesFromPage(store.items(community.id), store.feedback(community.id)),
     existingUrls: [
       ...store.items(community.id).map((item) => item.url),
       ...store.blocks(community.id).flatMap((block) => (block.url ? [block.url] : [])),
@@ -158,26 +163,32 @@ export async function refreshCommunity(store: Store, community: Community) {
       fetch,
       search: buildSearch(store, budget),
     },
+    onItem: (candidate) => {
+      if (!retired) {
+        retired = true;
+        retireBakedSources(store, community);
+      }
+      clock = Math.max(Date.now(), clock + 1);
+      const item: Item = {
+        id: randomUUID(),
+        communityId: community.id,
+        url: candidate.url,
+        title: candidate.title,
+        summary: candidate.summary,
+        kind: candidate.kind,
+        sourceId: candidate.sourceId,
+        foundAt: new Date(clock).toISOString(),
+        score: candidate.score,
+        status: null,
+        eventDate: candidate.eventDate,
+        venue: candidate.venue,
+        price: candidate.price,
+      };
+      store.insertItem(item);
+      onItem?.(item);
+    },
   });
   const foundAt = new Date().toISOString();
-  if (result.items.length > 0) retireBakedSources(store, community);
-  for (const candidate of result.items) {
-    store.insertItem({
-      id: randomUUID(),
-      communityId: community.id,
-      url: candidate.url,
-      title: candidate.title,
-      summary: candidate.summary,
-      kind: candidate.kind,
-      sourceId: candidate.sourceId,
-      foundAt,
-      score: candidate.score,
-      status: null,
-      eventDate: candidate.eventDate,
-      venue: candidate.venue,
-      price: candidate.price,
-    });
-  }
   for (const update of result.sourceUpdates) {
     const source = store.sources(community.id).find((entry) => entry.id === update.id);
     if (!source) continue;

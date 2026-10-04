@@ -14,8 +14,8 @@
 
 /*
  * 10-step neutral, numbered like Geist (100–1000).
- * 100 fill (hsl 98), 200 hover (hsl 95), 300 active (hsl 92), 400 border (hsl 89),
- * 500 hover border, 600 active border, 700 solid, 800 solid hover, 900 secondary text, 1000 primary text.
+ * Window background is hsl 95. 100 fill (hsl 98), 200 hover (hsl 95), 300 active (hsl 92), 400 border (hsl 89),
+ * 500 hover border, 600 active border, 700 solid, 800 solid hover, 900 secondary text, 1000 primary text (hsl 15).
  */
 :root,
 .light {
@@ -29,8 +29,8 @@
   --neutral-700: oklch(0.48 0 0);
   --neutral-800: oklch(0.38 0 0);
   --neutral-900: oklch(0.32 0 0);
-  --neutral-1000: oklch(0.21 0 0);
-  --background: oklch(0.985 0 0);
+  --neutral-1000: hsl(0 0% 15%);
+  --background: hsl(0 0% 95%);
   --foreground: var(--neutral-1000);
   --card: #fff;
   --card-foreground: var(--neutral-1000);
@@ -148,7 +148,7 @@
 
 .community-page {
   color-scheme: light;
-  background: hsl(0 0% 98%);
+  background: hsl(0 0% 95%);
   color: var(--neutral-1000);
   --neutral-100: hsl(0 0% 98%);
   --neutral-200: hsl(0 0% 95%);
@@ -159,8 +159,8 @@
   --neutral-700: oklch(0.48 0 0);
   --neutral-800: oklch(0.38 0 0);
   --neutral-900: oklch(0.32 0 0);
-  --neutral-1000: oklch(0.21 0 0);
-  --background: hsl(0 0% 98%);
+  --neutral-1000: hsl(0 0% 15%);
+  --background: hsl(0 0% 95%);
   --foreground: var(--neutral-1000);
   --card: #fff;
   --card-foreground: var(--neutral-1000);
@@ -182,6 +182,16 @@
 
 .community-page[data-community-color] {
   background: var(--community-50);
+}
+
+.community-page.home-backdrop {
+  background-color: hsl(40 18% 90%);
+  background-image:
+    linear-gradient(180deg, hsl(40 30% 98% / 0.5) 0, hsl(40 30% 98% / 0.16) 7rem, hsl(40 30% 98% / 0.12) 100%),
+    url("./assets/home-backdrop.jpg");
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
 }
 
 .dark {
@@ -256,6 +266,7 @@
   --color-community-700: var(--community-700);
   --color-community-800: var(--community-800);
   --color-community-900: var(--community-900);
+  --radius-xs: 4px;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -319,7 +330,88 @@ body {
   pointer-events: auto;
 }
 
+.news-in,
+.news-in > div {
+  display: contents;
+}
+
+@keyframes news-in {
+  from {
+    grid-template-rows: 0fr;
+    margin-top: -0.75rem;
+    margin-bottom: -0.75rem;
+  }
+  to {
+    grid-template-rows: 1fr;
+    margin-top: 0;
+    margin-bottom: 0;
+  }
+}
+
+/* Five pixel squares circling, with a step that travels around the ring. */
+.news-dance {
+  --news-orbit: 3.2s;
+  --news-leap: 1.15s;
+  position: relative;
+  display: inline-block;
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+}
+
+.news-dance-arm,
+.news-dance-slot,
+.news-dance-dot {
+  position: absolute;
+}
+
+.news-dance-arm:nth-child(1) {
+  --i: 0;
+}
+.news-dance-arm:nth-child(2) {
+  --i: 1;
+}
+.news-dance-arm:nth-child(3) {
+  --i: 2;
+}
+.news-dance-arm:nth-child(4) {
+  --i: 3;
+}
+.news-dance-arm:nth-child(5) {
+  --i: 4;
+}
+
+.news-dance-arm {
+  inset: 0;
+  transform: rotate(calc(var(--i) * 72deg));
+}
+
+.news-dance-slot {
+  top: 2px;
+  left: 50%;
+  width: 2px;
+  height: 2px;
+  margin-left: -1px;
+}
+
+.news-dance-dot {
+  inset: 0;
+  background: currentColor;
+  transform: rotate(calc(var(--i) * -72deg));
+}
+
 @media (prefers-reduced-motion: no-preference) {
+  .news-in.is-arriving {
+    display: grid;
+    animation: news-in 460ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .news-in.is-arriving > div {
+    display: block;
+    min-height: 0;
+    overflow: hidden;
+  }
+
   .pane-swap {
     transition:
       opacity 420ms cubic-bezier(0.16, 1, 0.3, 1),
@@ -346,5 +438,89 @@ body {
       opacity 440ms cubic-bezier(0.16, 1, 0.3, 1),
       filter 280ms cubic-bezier(0.16, 1, 0.3, 1),
       transform 440ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .news-dance-arm {
+    animation: news-dance-orbit var(--news-orbit) linear infinite;
+    animation-delay: calc(var(--i) * var(--news-orbit) / -5);
+  }
+
+  .news-dance-dot {
+    animation: news-dance-level var(--news-orbit) linear infinite;
+    animation-delay: calc(var(--i) * var(--news-orbit) / -5);
+  }
+
+  .news-dance-slot {
+    animation: news-dance-leap var(--news-leap) cubic-bezier(0.33, 0, 0.2, 1) infinite;
+    animation-delay: calc(var(--i) * var(--news-leap) / -5);
+  }
+}
+
+@keyframes news-dance-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes news-dance-level {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+/* Packed columns. The community color shows through the gaps. */
+.gallery-frame {
+  container: gallery / inline-size;
+  width: 100%;
+}
+
+.gallery-board {
+  columns: 2;
+  column-gap: 0.75rem;
+  padding: 0.75rem;
+}
+
+.gallery-board > * {
+  display: inline-block;
+  width: 100%;
+  margin-bottom: 1.25rem;
+  break-inside: avoid;
+  vertical-align: top;
+}
+
+/* Community pages stay light, so transparent images keep a white well. */
+.community-page .gallery-board img {
+  background-color: #fff;
+}
+
+@container gallery (min-width: 44rem) {
+  .gallery-board {
+    columns: 3;
+  }
+}
+
+/* Pane width at a 1440px window is about 71rem, after the rail and tab list. */
+@container gallery (min-width: 75rem) {
+  .gallery-board {
+    columns: 4;
+  }
+}
+
+@container gallery (min-width: 96rem) {
+  .gallery-board {
+    columns: 5;
+  }
+}
+
+@keyframes news-dance-leap {
+  0%,
+  100% {
+    transform: translateY(2px);
+    opacity: 0.5;
+  }
+
+  30% {
+    transform: translateY(-1px);
+    opacity: 1;
   }
 }

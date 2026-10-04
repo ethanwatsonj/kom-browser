@@ -48,6 +48,7 @@ const api = {
   onFound: (callback: (matches: number) => void) => subscribe("found", callback),
   onCapture: (callback: (offer: unknown) => void) => subscribe("capture", callback),
   onProfile: (callback: (communityId: unknown) => void) => subscribe("profile", callback),
+  onFeedItem: (callback: (item: unknown) => void) => subscribe("feed:item", callback),
   onShortcut: (callback: (action: string) => void) => subscribe("shortcut", callback),
 };
 

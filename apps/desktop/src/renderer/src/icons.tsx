@@ -6,7 +6,6 @@ import {
   FireFlame,
   Flask,
   HalfMoon,
-  Home,
   JournalPage,
   Leaf,
   LightBulb,
@@ -21,6 +20,35 @@ import {
 import { cn } from "@/lib/utils";
 
 type IconoirIcon = ComponentType<SVGProps<SVGSVGElement>>;
+
+/** Surviving Mars dome: hemisphere on a foundation line, stroked like the Iconoir set. */
+function Dome({ strokeWidth = 1.5, ...props }: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="1.5em"
+      height="1.5em"
+      viewBox="0 0 24 24"
+      fill="none"
+      color="currentColor"
+      strokeWidth={strokeWidth}
+      {...props}
+    >
+      <path
+        d="M4.25 14.6a7.75 8.5 0 0 1 15.5 0"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M2.75 17.15h18.5"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
 
 type CommunityIconChoice = {
   emoji: string;
@@ -44,7 +72,7 @@ export const COMMUNITY_ICONS: CommunityIconChoice[] = [
   { emoji: "🎯", label: "Focus", icon: Archery },
   { emoji: "🧪", label: "Lab", icon: Flask },
   { emoji: "🌙", label: "Night", icon: HalfMoon },
-  { emoji: "🏠", label: "Home", icon: Home },
+  { emoji: "🏠", label: "Home", icon: Dome },
 ];
 
 const byEmoji = new Map(COMMUNITY_ICONS.map((choice) => [choice.emoji, choice]));

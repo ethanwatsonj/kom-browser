@@ -65,17 +65,13 @@ export function sweepSources(community: Community, sources: Source[]): Source[] 
   return confirmed.filter((source) => !isBakedSource(source));
 }
 
-const scoredSchema = z.object({
-  items: z.array(
-    z.object({
-      url: z.string(),
-      title: z.string().min(1),
-      summary: z.string().min(1),
-      kind: z.enum(ITEM_KINDS),
-      score: z.number().min(0).max(1),
-    }),
-  ),
-});
+type ScoredRow = {
+  url: string;
+  title: string;
+  summary: string;
+  kind: string;
+  score: number | null;
+};
 
 const proposedSchema = z.object({
   sources: z.array(
@@ -133,12 +129,56 @@ function kindForSource(source: Source, community: Community): ItemKind {
   return allowed[0] ?? "article";
 }
 
-export function communitySearchText(community: Community, blocks: Block[]): string {
+export type PageCue = {
+  url: string;
+  title: string;
+  mark: "page" | "liked" | "skipped";
+};
+
+export function cuesFromPage(
+  items: { url: string; title: string }[],
+  feedback: { url: string; signal: string }[],
+): PageCue[] {
+  const liked = new Set(
+    feedback.flatMap((entry) => (entry.signal === "like" || entry.signal === "save" ? [canonicalUrl(entry.url) ?? entry.url] : [])),
+  );
+  const skipped = new Set(feedback.flatMap((entry) => (entry.signal === "skip" ? [canonicalUrl(entry.url) ?? entry.url] : [])));
+  const cues: PageCue[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    const url = canonicalUrl(item.url);
+    if (!url || seen.has(url) || skipped.has(url)) continue;
+    seen.add(url);
+    cues.push({ url, title: item.title.trim(), mark: liked.has(url) ? "liked" : "page" });
+  }
+  for (const url of skipped) {
+    if (seen.has(url)) continue;
+    seen.add(url);
+    const item = items.find((row) => canonicalUrl(row.url) === url);
+    cues.push({ url, title: item?.title.trim() ?? "", mark: "skipped" });
+  }
+  return cues;
+}
+
+function cueLines(cues: PageCue[], mark: PageCue["mark"], limit: number): string[] {
+  return cues
+    .filter((cue) => cue.mark === mark)
+    .slice(0, limit)
+    .map((cue) => [cue.title, cue.url].filter(Boolean).join(" "));
+}
+
+export function communitySearchText(community: Community, blocks: Block[], cues: PageCue[] = []): string {
   const name = community.name.trim();
   const lines: string[] = [];
   if (name) lines.push(community.type === "people" ? `Name: "${name}"` : `Name: ${name}`);
-  const profile = clip(plainProfile(communityProfile(community)), 500);
+  const written = communityProfile(community);
+  const profile = clip(plainProfile(written), 500);
   if (profile) lines.push(`Community profile: ${profile}`);
+  const lookFor = [...written.matchAll(/\*\*([^*]+)\*\*/g)]
+    .map((match) => match[1].replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .slice(0, 5);
+  if (lookFor.length > 0) lines.push(`Look for: ${lookFor.join("; ")}`);
   const include = community.taste.include.map((line) => line.trim()).filter(Boolean);
   if (include.length > 0) lines.push(`Include: ${include.join("; ")}`);
   const exclude = community.taste.exclude.map((line) => line.trim()).filter(Boolean);
@@ -147,7 +187,13 @@ export function communitySearchText(community: Community, blocks: Block[]): stri
   if (examples.length > 0) lines.push(`Examples: ${examples.join(" ")}`);
   const page = notesFromBlocks(blocks);
   if (page.length > 0) lines.push(`Page:\n${page.join("\n")}`);
-  return lines.join("\n").slice(0, 1500);
+  const onPage = cueLines(cues, "page", 8);
+  if (onPage.length > 0) lines.push(`Already on the page:\n${onPage.join("\n")}`);
+  const liked = cueLines(cues, "liked", 6);
+  if (liked.length > 0) lines.push(`Liked:\n${liked.join("\n")}`);
+  const skipped = cueLines(cues, "skipped", 6);
+  if (skipped.length > 0) lines.push(`Skipped:\n${skipped.join("\n")}`);
+  return lines.join("\n").slice(0, 1800);
 }
 
 export function communitySiteUrls(blocks: Block[]): string[] {
@@ -162,8 +208,9 @@ export function communitySiteUrls(blocks: Block[]): string[] {
   return found;
 }
 
-export function communitySeedUrls(community: Community, blocks: Block[]): string[] {
+export function communitySeedUrls(community: Community, blocks: Block[], cues: PageCue[] = []): string[] {
   const raw = [
+    ...cues.flatMap((cue) => (cue.mark === "liked" || cue.mark === "page" ? [cue.url] : [])),
     ...blocks.flatMap((block) =>
       (block.kind === "website" || block.kind === "clip") && block.url.trim() ? [block.url] : [],
     ),
@@ -301,7 +348,10 @@ async function fetchPage(fetchImpl: typeof fetch, url: string): Promise<string |
     if (!response.ok) return null;
     const type = response.headers.get("content-type") ?? "";
     if (type && !type.includes("html") && !type.includes("text")) return null;
-    return (await response.text()).slice(0, 200_000);
+    return (await response.text())
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+      .slice(0, 200_000);
   } catch {
     return null;
   } finally {
@@ -309,7 +359,94 @@ async function fetchPage(fetchImpl: typeof fetch, url: string): Promise<string |
   }
 }
 
-async function readKnownSites(community: Community, blocks: Block[], fetchImpl: typeof fetch): Promise<Candidate[]> {
+const SOCIAL_HOSTS = new Set([
+  "facebook.com",
+  "github.com",
+  "instagram.com",
+  "linkedin.com",
+  "twitter.com",
+  "x.com",
+  "youtube.com",
+  "youtu.be",
+]);
+
+function accountKind(url: string, tweetKind: ItemKind, pageKind: ItemKind): ItemKind {
+  try {
+    const host = new URL(url).hostname.replace(/^www\./, "");
+    if (host === "x.com" || host === "twitter.com") return tweetKind;
+  } catch {
+    return pageKind;
+  }
+  return pageKind;
+}
+
+export function personSiteFromHits(community: Community, hits: SearchHit[]): string | null {
+  if (community.type !== "people") return null;
+  const tokens = community.name
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length >= 3);
+  if (tokens.length === 0) return null;
+  let best: { url: string; rank: number } | null = null;
+  for (const hit of hits) {
+    const url = canonicalUrl(hit.url);
+    if (!url || isSensitiveUrl(url) || isAutomationBlocked(url)) continue;
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      continue;
+    }
+    if (parsed.pathname !== "/") continue;
+    const host = parsed.hostname.replace(/^www\./, "");
+    if (SOCIAL_HOSTS.has(host) || host.endsWith(".linkedin.com")) continue;
+    const inHost = tokens.filter((token) => host.includes(token)).length;
+    const hay = `${hit.title} ${hit.snippet}`.toLowerCase();
+    const inTitle = tokens.filter((token) => hay.includes(token)).length;
+    if (inHost === 0 || inTitle < tokens.length) continue;
+    const rank = inHost * 2 + inTitle;
+    if (!best || rank > best.rank) best = { url, rank };
+  }
+  return best?.url ?? null;
+}
+
+function sitesFromPage(community: Community, cues: PageCue[]): string[] {
+  if (community.type !== "people") return [];
+  const tokens = community.name
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length >= 3);
+  if (tokens.length === 0) return [];
+  const found: string[] = [];
+  const add = (value: string | null) => {
+    if (!value || found.includes(value) || found.length >= 4) return;
+    found.push(value);
+  };
+  for (const cue of cues) {
+    if (cue.mark === "skipped") continue;
+    const url = canonicalUrl(cue.url);
+    if (!url || isSensitiveUrl(url) || isAutomationBlocked(url)) continue;
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      continue;
+    }
+    const host = parsed.hostname.replace(/^www\./, "");
+    if (SOCIAL_HOSTS.has(host) || host.endsWith(".linkedin.com")) continue;
+    if (!tokens.some((token) => host.includes(token))) continue;
+    add(url);
+    if (parsed.pathname !== "/") add(canonicalUrl(`${parsed.protocol}//${parsed.host}`));
+  }
+  return found;
+}
+
+async function readKnownSites(
+  community: Community,
+  blocks: Block[],
+  fetchImpl: typeof fetch,
+  extras: string[] = [],
+): Promise<Candidate[]> {
   const sourceId = `site:${community.id}`;
   const allowed = kindsFor(community.type);
   const pageKind = (["case_study", "post"] as const).find((kind) => allowed.includes(kind)) ?? allowed[0] ?? "post";
@@ -334,7 +471,13 @@ async function readKnownSites(community: Community, blocks: Block[], fetchImpl: 
     });
   };
 
-  for (const site of communitySiteUrls(blocks)) {
+  const sites = [...communitySiteUrls(blocks)];
+  for (const extra of extras) {
+    const url = canonicalUrl(extra);
+    if (url && !sites.includes(url)) sites.push(url);
+  }
+
+  for (const site of sites) {
     const html = await fetchPage(fetchImpl, site);
     if (!html) continue;
     const siteTitle = titleFrom(html);
@@ -349,10 +492,11 @@ async function readKnownSites(community: Community, blocks: Block[], fetchImpl: 
     }
   }
 
-  for (const profile of profiles.slice(0, 2)) {
+  for (const profile of profiles.slice(0, 4)) {
     const html = await fetchPage(fetchImpl, profile);
-    push(profile, html ? titleFrom(html) : profile, html ? blurbFrom(html) : "", tweetKind);
-    if (!html) continue;
+    const kind = accountKind(profile, tweetKind, pageKind);
+    push(profile, html ? titleFrom(html) : profile, html ? blurbFrom(html) : "", kind);
+    if (!html || kind !== tweetKind) continue;
     for (const post of postsFromProfile(html, profile)) push(post.url, post.title, post.snippet, tweetKind);
   }
   return candidates;
@@ -363,10 +507,12 @@ async function readCommunityPage(
   blocks: Block[],
   ctx: ReadContext,
   budget: Budget,
+  cues: PageCue[] = [],
 ): Promise<{ candidates: Candidate[]; error: string | null }> {
-  const query = communitySearchText(community, blocks);
-  const seeds = communitySeedUrls(community, blocks);
-  const sites = await readKnownSites(community, blocks, ctx.fetch);
+  const query = communitySearchText(community, blocks, cues);
+  const seeds = communitySeedUrls(community, blocks, cues);
+  const linked = sitesFromPage(community, cues);
+  const sites = await readKnownSites(community, blocks, ctx.fetch, linked);
   if (!query && seeds.length === 0 && sites.length === 0) return { candidates: [], error: null };
   if (!ctx.search) {
     return sites.length > 0
@@ -380,9 +526,11 @@ async function readCommunityPage(
   const kind = kindsFor(community.type)[0] ?? "article";
   const sourceId = `page:${community.id}`;
   const candidates: Candidate[] = [];
+  const seenHits: SearchHit[] = [];
   try {
     if (query) {
       const hits = await ctx.search.search(query, 8);
+      seenHits.push(...hits);
       const next = hitsToCandidates(hits, kind, sourceId);
       if (next.length > 0) budget.charge(ESTIMATED_SEARCH_USD);
       candidates.push(...next);
@@ -394,12 +542,16 @@ async function readCommunityPage(
           break;
         }
         const hits = await ctx.search.findSimilar(url, 6);
+        seenHits.push(...hits);
         const next = hitsToCandidates(hits, kind, sourceId);
         if (next.length > 0) budget.charge(ESTIMATED_SEARCH_USD);
         candidates.push(...next);
       }
     }
-    return { candidates: [...sites, ...candidates], error: null };
+    const home = personSiteFromHits(community, seenHits);
+    const known = new Set([...communitySiteUrls(blocks), ...linked]);
+    const followed = home && !known.has(home) ? await readKnownSites(community, [], ctx.fetch, [home]) : [];
+    return { candidates: [...sites, ...followed, ...candidates], error: null };
   } catch (error) {
     return { candidates: [...sites, ...candidates], error: error instanceof Error ? error.message : "Search failed" };
   }
@@ -414,35 +566,102 @@ export async function sweepCommunity(input: {
   rates: CostRates;
   budget: Budget;
   ctx: ReadContext;
+  cues?: PageCue[];
+  onItem?: (item: ScoredCandidate) => void | Promise<void>;
 }): Promise<SweepResult> {
   const errors: string[] = [];
   const sourceUpdates: SourceUpdate[] = [];
-  const collected: Candidate[] = [];
+  const accepted: ScoredCandidate[] = [];
   const existing = new Set(input.existingUrls.flatMap((url) => canonicalUrl(url) ?? []));
-  const page = await readCommunityPage(input.community, input.blocks ?? [], input.ctx, input.budget);
+  const cues = input.cues ?? [];
+
+  async function take(candidates: Candidate[]) {
+    const fresh = dedupeCandidates(candidates).filter((candidate) => keepCandidate(candidate, existing));
+    for (const candidate of fresh) existing.add(candidate.url);
+    if (fresh.length === 0) return;
+    await scoreAll(fresh, input.community, input.model, input.rates, input.budget, errors, cues, async (batch) => {
+      for (const item of batch) {
+        if (item.sourceId.startsWith("site:")) item.score = Math.max(item.score, 0.86);
+        if (item.score <= 0.3) continue;
+        accepted.push(item);
+        await input.onItem?.(item);
+      }
+    });
+  }
+
+  const page = await readCommunityPage(input.community, input.blocks ?? [], input.ctx, input.budget, cues);
   if (page.error) errors.push(page.error);
-  collected.push(...page.candidates);
+  await take(page.candidates);
 
   for (const source of input.sources.filter((entry) => entry.confirmed && entry.kind !== "search")) {
     const read = await readSource(source, input.community, input.ctx);
     sourceUpdates.push({ id: source.id, health: read.health, lastError: read.error });
     if (read.error && read.health === "failing") errors.push(`${source.label}: ${read.error}`);
-    collected.push(...read.candidates);
+    await take(read.candidates);
   }
 
-  const fresh = dedupeCandidates(collected).filter((candidate) => keepCandidate(candidate, existing));
-  const scored = await scoreAll(fresh, input.community, input.model, input.rates, input.budget, errors);
-  for (const item of scored) {
-    if (item.sourceId.startsWith("site:")) item.score = Math.max(item.score, 0.86);
-  }
-  scored.sort((a, b) => b.score - a.score);
+  accepted.sort((a, b) => b.score - a.score);
   return {
-    items: scored.filter((item) => item.score > 0.3),
+    items: accepted,
     sourceUpdates,
     costUsd: Number(input.budget.spent.toFixed(4)),
     errors,
     stopped: input.budget.stopped,
   };
+}
+
+function isItemKind(value: string): value is ItemKind {
+  return (ITEM_KINDS as readonly string[]).includes(value);
+}
+
+function jsonObject(text: string): unknown | null {
+  const direct = parseJsonValue(text);
+  if (direct) return direct;
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start === -1 || end <= start) return null;
+  return parseJsonValue(text.slice(start, end + 1));
+}
+
+function scoreOf(value: unknown): number | null {
+  const number = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : Number.NaN;
+  if (!Number.isFinite(number)) return null;
+  const scaled = number > 1 && number <= 100 ? number / 100 : number;
+  if (scaled < 0 || scaled > 1) return null;
+  return scaled;
+}
+
+function parseScoredBatch(text: string): ScoredRow[] | null {
+  const value = jsonObject(text);
+  const record = value && typeof value === "object" && !Array.isArray(value) ? (value as { items?: unknown; results?: unknown }) : null;
+  const list = Array.isArray(value) ? value : record?.items ?? record?.results;
+  if (!Array.isArray(list)) return null;
+  const items = list.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const row = entry as { url?: unknown; title?: unknown; summary?: unknown; kind?: unknown; score?: unknown };
+    if (typeof row.url !== "string" || !row.url.trim()) return [];
+    return [{
+      url: row.url,
+      title: typeof row.title === "string" ? row.title : "",
+      summary: typeof row.summary === "string" ? row.summary : "",
+      kind: typeof row.kind === "string" ? row.kind : "",
+      score: scoreOf(row.score),
+    }];
+  });
+  return items.length > 0 ? items : null;
+}
+
+function cueGuidance(cues: PageCue[]): string {
+  const onPage = cueLines(cues, "page", 6);
+  const liked = cueLines(cues, "liked", 6);
+  const skipped = cueLines(cues, "skipped", 6);
+  return [
+    onPage.length > 0 ? `Already on the page: ${onPage.join("; ")}` : "",
+    liked.length > 0 ? `Liked: ${liked.join("; ")}` : "",
+    skipped.length > 0 ? `Skipped: ${skipped.join("; ")}. Score more of the same at 0.3 or below.` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 async function scoreAll(
@@ -452,21 +671,32 @@ async function scoreAll(
   rates: CostRates,
   budget: Budget,
   errors: string[],
+  cues: PageCue[] = [],
+  onBatch?: (items: ScoredCandidate[]) => Promise<void> | void,
 ): Promise<ScoredCandidate[]> {
+  const scored: ScoredCandidate[] = [];
+  const publish = async (batch: ScoredCandidate[]) => {
+    if (batch.length === 0) return;
+    scored.push(...batch);
+    await onBatch?.(batch);
+  };
   if (!model) {
-    return candidates.map((candidate) => ({
-      ...candidate,
-      score: heuristicScore(community.taste, candidate.title, candidate.summary),
-    }));
+    await publish(
+      candidates.map((candidate) => ({
+        ...candidate,
+        score: heuristicScore(community.taste, candidate.title, candidate.summary),
+      })),
+    );
+    return scored.sort((a, b) => b.score - a.score);
   }
   const allowed = new Set(kindsFor(community.type));
-  const system = scoreSystemPrompt(community);
-  const scored: ScoredCandidate[] = [];
+  const guidance = cueGuidance(cues);
+  const system = guidance ? `${scoreSystemPrompt(community)}\n${guidance}` : scoreSystemPrompt(community);
   for (let index = 0; index < candidates.length; index += 8) {
     if (!budget.canSpend(0.02)) {
       budget.stopped = true;
-      scored.push(
-        ...candidates.slice(index).map((candidate) => ({
+      await publish(
+        candidates.slice(index).map((candidate) => ({
           ...candidate,
           score: heuristicScore(community.taste, candidate.title, candidate.summary),
         })),
@@ -474,42 +704,44 @@ async function scoreAll(
       break;
     }
     const batch = candidates.slice(index, index + 8);
-    const user = scoreUserPrompt(batch);
+    const user = scoreUserPrompt(batch, allowed.values().next().value ?? "article");
     let response = await completeOnce(model, system, user, 1200);
     budget.charge(usageCost(response.inputTokens, response.outputTokens, rates));
-    let parsed = scoredSchema.safeParse(parseJsonValue(response.text));
-    if (!parsed.success && budget.canSpend(0.02)) {
+    let parsed = parseScoredBatch(response.text);
+    if (!parsed && budget.canSpend(0.02)) {
       response = await completeOnce(model, system, user, 1200);
       budget.charge(usageCost(response.inputTokens, response.outputTokens, rates));
-      parsed = scoredSchema.safeParse(parseJsonValue(response.text));
+      parsed = parseScoredBatch(response.text);
     }
-    const byUrl = new Map<string, z.infer<typeof scoredSchema>["items"][number]>();
-    if (parsed.success) {
-      for (const item of parsed.data.items) {
+    const byUrl = new Map<string, ScoredRow>();
+    if (parsed) {
+      for (const item of parsed) {
         const url = canonicalUrl(item.url);
         if (url) byUrl.set(url, item);
       }
     } else {
       errors.push("A scoring batch did not match the schema.");
     }
+    const batchScored: ScoredCandidate[] = [];
     for (const candidate of batch) {
       const match = byUrl.get(candidate.url);
-      if (!match) {
-        scored.push({
+      if (!match || match.score === null) {
+        batchScored.push({
           ...candidate,
           score: heuristicScore(community.taste, candidate.title, candidate.summary),
         });
         continue;
       }
-      const kind = allowed.has(match.kind) ? match.kind : candidate.kind;
-      scored.push({
+      const kind = isItemKind(match.kind) && allowed.has(match.kind) ? match.kind : candidate.kind;
+      batchScored.push({
         ...candidate,
-        title: clip(match.title, 180),
-        summary: clip(match.summary, 500),
+        title: clip(match.title || candidate.title, 180),
+        summary: clip(match.summary || candidate.summary, 500),
         kind,
         score: match.score,
       });
     }
+    await publish(batchScored);
   }
   return scored.sort((a, b) => b.score - a.score);
 }

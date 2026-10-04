@@ -41,7 +41,7 @@ export function CommunityProfile({ community, onSaved }: { community: Community;
     } catch (error) {
       setDraft(saved);
       setText(saved);
-      toast.error(error instanceof Error ? error.message : "Could not save the skill.");
+      toast.error(error instanceof Error ? error.message : "Could not save the community profile.");
     }
   }
 
@@ -56,7 +56,7 @@ export function CommunityProfile({ community, onSaved }: { community: Community;
   return (
     <section className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-3">
-        <h2 className="text-sm font-semibold">Skill</h2>
+        <h2 className="text-sm font-semibold">Community profile</h2>
         {editing ? null : (
           <Button variant="ghost" size="sm" onClick={beginEdit}>
             Edit
@@ -65,7 +65,7 @@ export function CommunityProfile({ community, onSaved }: { community: Community;
       </div>
       {editing ? (
         <Textarea
-          aria-label="Skill"
+          aria-label="Community profile"
           placeholder="What this page should look for on the internet."
           value={draft}
           rows={5}

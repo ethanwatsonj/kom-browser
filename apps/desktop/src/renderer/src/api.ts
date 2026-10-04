@@ -49,6 +49,7 @@ type Bridge = {
   onFound(callback: (matches: number) => void): () => void;
   onCapture(callback: (offer: CaptureOffer | null) => void): () => void;
   onProfile(callback: (communityId: string) => void): () => void;
+  onFeedItem(callback: (item: FeedItem) => void): () => void;
   onShortcut(callback: (action: string) => void): () => void;
 };
 

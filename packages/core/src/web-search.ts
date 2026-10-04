@@ -94,12 +94,13 @@ function rowsFrom(value: unknown): { url: string; title: string; snippet: string
 
 function searchPrompt(query: string, limit: number): string {
   return [
-    "Find public pages for this community. The community profile is the skill: follow it for what to look for and what to leave out. Also use the name and the pages already on it.",
+    "Find public pages for this community. Follow the community profile for what to look for and what to leave out. Also use the name and the pages already on it.",
     query,
     "Return only JSON: {\"results\":[{\"url\":\"\",\"title\":\"\",\"snippet\":\"\"}]}",
     `Include at most ${limit} pages.`,
     "Every url must be a real https page from the search. Do not invent urls.",
-    "Skip login walls and LinkedIn. Include case studies on the person's own site, and their X or Twitter account and posts.",
+    "Skip login walls and LinkedIn. Include case studies on the person's own site, their GitHub account, and their X or Twitter account and posts.",
+    "Prefer pages like the ones already on the page and the ones marked liked. Leave out topics marked skipped.",
   ].join("\n");
 }
 
@@ -287,14 +288,23 @@ const BROWSER_HEADERS = {
   accept: "text/html,application/xhtml+xml",
 };
 
+function profileFocus(profile: string): string {
+  const plain = profile.replace(/\s+/g, " ").trim();
+  if (!plain) return "";
+  const sentence = plain.split(/(?<=[.!?])\s+/)[0] ?? plain;
+  return sentence.replace(/[.!?]+$/, "").slice(0, 140);
+}
+
 export function htmlSearchQuery(query: string): string {
   const similar = query.match(/pages similar to\s+(https?:\/\/\S+)/i)?.[1];
   if (similar) return hostnameOf(similar) ?? similar;
   const named = query.match(/^Name:\s*"([^"]+)"/m)?.[1]?.trim() ?? "";
+  const lookFor = query.match(/^Look for:\s*(.+)$/m)?.[1]?.replace(/;/g, " ").replace(/\s+/g, " ").trim() ?? "";
   const profile = query.match(/^(?:Community profile|Taste):\s*(.+)$/m)?.[1]?.trim() ?? "";
-  const hosts = [...new Set([...query.matchAll(/https?:\/\/\S+/g)].flatMap((match) => hostnameOf(match[0]) ?? []))].slice(0, 4);
-  if (named) return [named, ...hosts].filter(Boolean).join(" ").slice(0, 240);
-  if (profile || hosts.length > 0) return [profile, ...hosts].filter(Boolean).join(" ").slice(0, 240);
+  const focus = lookFor || profileFocus(profile);
+  const hosts = [...new Set([...query.split(/^Skipped:/m)[0].matchAll(/https?:\/\/\S+/g)].flatMap((match) => hostnameOf(match[0]) ?? []))].slice(0, 4);
+  const parts = [named, focus, ...hosts].filter(Boolean);
+  if (parts.length > 0) return parts.join(" ").slice(0, 240);
   return query.replace(/\s+/g, " ").trim().slice(0, 240);
 }
 

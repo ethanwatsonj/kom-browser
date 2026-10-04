@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type TransitionEvent } from "react";
-import { type Community, type CommunityColor } from "@malo/core";
-import { bestCaptureMatch } from "@malo/core";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type TransitionEvent } from "react";
+import { bestCaptureMatch, blockKey, canonicalUrl, normalizeAddress, pageOrder, placeFirst, type Community, type CommunityColor } from "@malo/core";
 import { Plus, Settings as SettingsIcon, Xmark } from "iconoir-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -16,7 +15,7 @@ import { SETTINGS_SECTIONS, SettingsView, type SettingsSection } from "./setting
 import { SetupView } from "./setup-view";
 import { CommunityIcon } from "./icons";
 import { NewTabPrompt } from "./new-tab";
-import type { CaptureOffer, FeedItem, Settings, TabState } from "./types";
+import type { CaptureOffer, CommunityView, FeedItem, Settings, TabDropPreview, TabState } from "./types";
 
 type Screen = "feed" | "settings";
 
@@ -28,6 +27,7 @@ export function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("keys");
   const [items, setItems] = useState<FeedItem[]>([]);
+  const [arrivingId, setArrivingId] = useState<string | null>(null);
   const [feedFor, setFeedFor] = useState<string | null | undefined>(undefined);
   const [digest, setDigest] = useState<FeedItem[]>([]);
   const [tabs, setTabs] = useState<TabState[]>([]);
@@ -35,13 +35,23 @@ export function App() {
   const [findOpen, setFindOpen] = useState(false);
   const [matches, setMatches] = useState(0);
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [communityView, setCommunityView] = useState<CommunityView>(readCommunityView);
+  const [dragTab, setDragTab] = useState<TabState | null>(null);
+  const [heldPreview, setHeldPreview] = useState<TabDropPreview | null>(null);
+  const [pageEpoch, setPageEpoch] = useState(0);
   const [draftColor, setDraftColor] = useState<CommunityColor>("neutral");
   const viewportRef = useRef<HTMLDivElement>(null);
   const addressRef = useRef<HTMLInputElement>(null);
   const feedRequest = useRef(0);
+  const pendingArrivals = useRef<FeedItem[]>([]);
+  const arrivalChain = useRef(Promise.resolve());
+  const seenArrivals = useRef(new Set<string>());
+  const itemsRef = useRef<FeedItem[]>([]);
+  const enqueueArrival = useRef<(item: FeedItem) => void>(() => undefined);
   const activeRef = useRef<TabState | null>(null);
   const reloadRef = useRef<() => Promise<void>>(async () => undefined);
   const pendingTab = useRef<Promise<string> | null>(null);
+  const linkedOpen = useRef<string | null>(null);
   const communityTabCount = useRef(0);
   const [composeId, setComposeId] = useState<string | null>(null);
   const [holdPage, setHoldPage] = useState(false);
@@ -51,6 +61,82 @@ export function App() {
   const [setupMounted, setSetupMounted] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
   const [paneDissolved, setPaneDissolved] = useState(false);
+
+  const communityRef = useRef(communityId);
+  communityRef.current = communityId;
+  itemsRef.current = items;
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  const savingTab = useRef(false);
+
+  const clearHeldPreview = useCallback(() => {
+    setHeldPreview((current) => (current ? null : current));
+  }, []);
+
+  useEffect(() => {
+    setDragTab(null);
+    setHeldPreview(null);
+  }, [communityId]);
+
+  useEffect(() => {
+    if (!dragTab) return;
+    const previousCursor = document.body.style.cursor;
+    const previousSelect = document.body.style.userSelect;
+    document.body.style.cursor = "grabbing";
+    document.body.style.userSelect = "none";
+    return () => {
+      document.body.style.cursor = previousCursor;
+      document.body.style.userSelect = previousSelect;
+    };
+  }, [dragTab]);
+
+  function enqueueArrivalItem(item: FeedItem) {
+    if (item.communityId !== communityRef.current) return;
+    if (seenArrivals.current.has(item.id)) return;
+    if (pendingArrivals.current.some((entry) => entry.id === item.id)) return;
+    pendingArrivals.current.push(item);
+    arrivalChain.current = arrivalChain.current.then(() => drainArrivals()).catch(() => undefined);
+  }
+  enqueueArrival.current = enqueueArrivalItem;
+
+  async function drainArrivals() {
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduce) {
+      const batch = pendingArrivals.current.splice(0);
+      const accepted = batch.filter((item) => item.communityId === communityRef.current && !seenArrivals.current.has(item.id));
+      for (const item of accepted) seenArrivals.current.add(item.id);
+      if (accepted.length === 0) return;
+      setItems((current) => {
+        const ids = new Set(current.map((entry) => entry.id));
+        const next = accepted.filter((item) => item.communityId === communityRef.current && !ids.has(item.id));
+        return next.length > 0 ? [...current, ...next] : current;
+      });
+      return;
+    }
+    while (pendingArrivals.current.length > 0) {
+      const item = pendingArrivals.current.shift();
+      if (!item || seenArrivals.current.has(item.id)) continue;
+      seenArrivals.current.add(item.id);
+      if (item.communityId !== communityRef.current) continue;
+      if (itemsRef.current.some((entry) => entry.id === item.id)) continue;
+      setItems((current) => {
+        if (item.communityId !== communityRef.current) return current;
+        if (current.some((entry) => entry.id === item.id)) return current;
+        return [...current, item];
+      });
+      setArrivingId(item.id);
+      await new Promise((resolve) => window.setTimeout(resolve, 520));
+    }
+  }
+
+  async function settleArrivals() {
+    let gate = arrivalChain.current;
+    for (;;) {
+      await gate;
+      if (arrivalChain.current === gate && pendingArrivals.current.length === 0) return;
+      gate = arrivalChain.current;
+    }
+  }
 
   const communityTabs = tabs.filter((tab) => tab.communityId === communityId);
   const active = communityTabs.find((tab) => tab.active) ?? null;
@@ -77,12 +163,18 @@ export function App() {
   }, [reload]);
 
   useEffect(() => {
+    pendingArrivals.current = [];
+    setArrivingId(null);
+  }, [communityId]);
+
+  useEffect(() => {
     const offTabs = malo().onTabs(setTabs);
     const offFound = malo().onFound(setMatches);
     const offCapture = malo().onCapture(setCapture);
     const offProfile = malo().onProfile(() => {
       void reloadRef.current();
     });
+    const offFeedItem = malo().onFeedItem((item) => enqueueArrival.current(item));
     const offShortcut = malo().onShortcut((action) => {
       if (action === "focus-address") addressRef.current?.focus();
       if (action === "find") {
@@ -96,6 +188,7 @@ export function App() {
       offFound();
       offCapture();
       offProfile();
+      offFeedItem();
       offShortcut();
     };
   }, []);
@@ -243,7 +336,29 @@ export function App() {
   }
 
   async function openItem(item: FeedItem) {
-    await openAddress(item.url, item.id);
+    await openLinked(item.url, item.id);
+  }
+
+  async function openLinked(url: string, itemId?: string) {
+    const target = pageKey(url);
+    if (target && linkedOpen.current === target) return;
+    linkedOpen.current = target;
+    try {
+      const existing = target ? communityTabs.find((tab) => !tab.private && pageKey(tab.url) === target) : undefined;
+      pendingTab.current = null;
+      setComposeId(null);
+      if (existing) {
+        await malo().activateTab(existing.id);
+      } else {
+        const tabId = await malo().newTab(false, communityId);
+        await malo().navigate(tabId, url, itemId);
+      }
+      setHoldPage(false);
+      setReading(true);
+      setScreen("feed");
+    } finally {
+      linkedOpen.current = null;
+    }
   }
 
   async function openAddress(url: string, itemId?: string) {
@@ -251,6 +366,31 @@ export function App() {
     await malo().navigate(tabId, url, itemId);
     setHoldPage(false);
     setReading(true);
+  }
+
+  async function keepTab(tab: TabState) {
+    const id = communityRef.current;
+    const preview = previewFromTab(tab);
+    if (!id || !preview || savingTab.current) return;
+    savingTab.current = true;
+    setHeldPreview(preview);
+    try {
+      const saved = await malo().saveBlock({ communityId: id, kind: "website", text: "", url: tab.url, title: "" });
+      const [blocks, layout] = await Promise.all([malo().blocks(id), malo().layout(id)]);
+      const pageItems = itemsRef.current.filter((item) => item.communityId === id);
+      const current = pageOrder({ blocks, items: pageItems, layout });
+      const key = blockKey(saved.id);
+      const visual = current.visual.includes(key) ? current.visual : [...current.visual, key];
+      const next = placeFirst(visual, current.pinned, key);
+      await malo().saveLayout({ communityId: id, pinned: next.pinned, order: next.order });
+      if (communityRef.current === id) setPageEpoch((epoch) => epoch + 1);
+      else setHeldPreview(null);
+    } catch (error: unknown) {
+      setHeldPreview(null);
+      toast.error(error instanceof Error ? error.message : "Could not keep that page.");
+    } finally {
+      savingTab.current = false;
+    }
   }
 
   async function submitSpotlight(address: string) {
@@ -273,9 +413,19 @@ export function App() {
   const homeLabel = focus?.name ?? "My Communities";
   const showPage = screen === "feed" && !pageOpen;
   const spaceColor = screen === "feed" && focus ? focus.color : null;
+  const homeBackdrop = Boolean(settings?.homeBackdrop) && !focus && showPage && !showSpotlight && !creating;
+  const acceptsTabDrop = Boolean(focus) && showPage && !showSpotlight && !creating;
+  const dragging = dragTab ? (tabs.find((tab) => tab.id === dragTab.id) ?? dragTab) : null;
+  const dropPreview = (dragging ? previewFromTab(dragging) : null) ?? heldPreview;
 
   return (
-    <div className={cn("flex h-svh text-foreground", spaceColor || !showPage ? "bg-background" : "community-page")}>
+    <div
+      className={cn(
+        "flex h-svh text-foreground",
+        spaceColor || !showPage ? "bg-background" : "community-page",
+        homeBackdrop && "home-backdrop",
+      )}
+    >
       <aside className="flex w-[72px] shrink-0 flex-col items-center gap-2 pt-12 pb-3">
         <RailButton
           label="My Communities"
@@ -321,6 +471,16 @@ export function App() {
               findOpen={findOpen}
               matches={matches}
               onFindOpen={setFindOpen}
+              view={communityView}
+              showView={screen === "feed" && !pageOpen && !showSpotlight && !creating}
+              onView={(next) => {
+                setCommunityView(next);
+                try {
+                  localStorage.setItem(COMMUNITY_VIEW_KEY, next);
+                } catch {
+                  // The switch still works if storage is unavailable.
+                }
+              }}
               onNavigate={(address) => {
                 setScreen("feed");
                 closeSetup();
@@ -352,7 +512,7 @@ export function App() {
                     aria-current={settingsSection === id ? "page" : undefined}
                     className={cn(
                       "rounded-lg px-2 py-1.5 text-left text-sm",
-                      settingsSection === id ? "bg-neutral-300 font-medium" : "hover:bg-neutral-200",
+                      settingsSection === id ? "bg-neutral-400 font-medium" : "hover:bg-neutral-300",
                     )}
                     onClick={() => setSettingsSection(id)}
                   >
@@ -368,7 +528,7 @@ export function App() {
                     aria-current={homeActive ? "page" : undefined}
                     className={cn(
                       "flex w-full items-center truncate rounded-lg px-2 py-1.5 text-left text-sm",
-                      homeActive ? "bg-neutral-300 font-medium text-foreground" : "text-muted-foreground hover:bg-neutral-200",
+                      homeActive ? "bg-neutral-400 font-medium text-foreground" : "text-muted-foreground hover:bg-neutral-300",
                     )}
                     onClick={() => {
                       leaveNewTab();
@@ -383,13 +543,32 @@ export function App() {
                     <div
                       key={tab.id}
                       className={cn(
-                        "group flex items-center rounded-lg text-sm",
-                        tab.active && reading && !holdPage ? "bg-neutral-300 font-medium text-foreground" : "text-muted-foreground hover:bg-neutral-200",
+                        "group flex items-center rounded-sm text-sm",
+                        tab.active && reading && !holdPage ? "bg-neutral-400 font-medium text-foreground" : "text-muted-foreground hover:bg-neutral-300",
+                        dragTab?.id === tab.id && "opacity-40",
                       )}
                     >
                       <button
                         type="button"
-                        className="min-w-0 flex-1 truncate px-2 py-1.5 text-left"
+                        className={cn(
+                          "min-w-0 flex-1 truncate px-2 py-1.5 text-left",
+                          acceptsTabDrop && tab.url && !tab.private && "cursor-grab touch-none",
+                        )}
+                        onPointerDown={(event) => {
+                          if (!acceptsTabDrop || !tab.url || tab.private) return;
+                          watchTabDrag(event, {
+                            onStart: () => setDragTab(tab),
+                            onCancel: () => setDragTab(null),
+                            onFinish: (point) => {
+                              setDragTab(null);
+                              swallowNextClick();
+                              const zone = document.querySelector("[data-tab-drop]");
+                              const hit = document.elementFromPoint(point.x, point.y);
+                              const current = tabsRef.current.find((entry) => entry.id === tab.id) ?? tab;
+                              if (zone && hit instanceof Node && zone.contains(hit)) void keepTab(current);
+                            },
+                          });
+                        }}
                         onClick={() => {
                           pendingTab.current = null;
                           void malo().activateTab(tab.id);
@@ -424,7 +603,10 @@ export function App() {
           </aside>
           <main
             data-community-color={spaceColor && showPage ? spaceColor : undefined}
-            className={cn("flex min-h-0 min-w-0 flex-1", spaceColor && showPage ? "community-page" : "bg-transparent")}
+            className={cn(
+              "flex min-h-0 min-w-0 flex-1",
+              spaceColor && showPage ? "community-page" : "bg-transparent",
+            )}
           >
           {pageOpen ? (
             <>
@@ -459,21 +641,31 @@ export function App() {
           ) : (
             <FeedView
               community={focus}
+              communities={communities}
               items={items}
               digest={digest}
               onOpen={(item) => void openItem(item)}
-              onOpenUrl={(url) => void openAddress(url)}
+              onOpenUrl={(url) => void openLinked(url)}
               onChanged={() => void reload()}
               onRefresh={async () => {
                 if (!focus) return;
                 const result = await malo().refresh(focus.id);
                 toast.success(result.stopped ? "Refresh stopped at the cost cap." : `Found ${result.itemsFound} items.`);
                 if (result.errors[0]) toast.error(result.errors[0]);
+                await settleArrivals();
                 await reload();
+                setArrivingId(null);
               }}
+              arrivingId={arrivingId}
               onManage={() => focus && setDetailId(focus.id)}
               onCreate={openSetup}
-              itemsReady={feedFor === focus?.id}
+              onOpenCommunity={(id) => void chooseCommunity(id)}
+              itemsReady={feedFor !== undefined && feedFor === (focus?.id ?? null)}
+              view={communityView}
+              dropPreview={acceptsTabDrop ? dropPreview : null}
+              pageEpoch={pageEpoch}
+              acceptsTabDrop={acceptsTabDrop}
+              onPageLoaded={clearHeldPreview}
             />
           )}
           </main>
@@ -509,6 +701,79 @@ export function App() {
   );
 }
 
+const COMMUNITY_VIEW_KEY = "malo.community-view";
+
+function readCommunityView(): CommunityView {
+  try {
+    return localStorage.getItem(COMMUNITY_VIEW_KEY) === "page" ? "page" : "gallery";
+  } catch {
+    return "gallery";
+  }
+}
+
+function pageKey(url: string): string | null {
+  return canonicalUrl(normalizeAddress(url));
+}
+
+function previewFromTab(tab: TabState): TabDropPreview | null {
+  if (tab.private || !tab.url) return null;
+  const title = tab.title.trim();
+  return { title: title && title !== "New tab" ? title : siteHost(tab.url), url: tab.url };
+}
+
+function siteHost(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
+function watchTabDrag(
+  event: ReactPointerEvent<HTMLButtonElement>,
+  handlers: {
+    onStart: () => void;
+    onCancel: () => void;
+    onFinish: (point: { x: number; y: number }) => void;
+  },
+) {
+  if (event.button !== 0) return;
+  const startX = event.clientX;
+  const startY = event.clientY;
+  let moved = false;
+  const move = (next: PointerEvent) => {
+    if (moved || Math.hypot(next.clientX - startX, next.clientY - startY) < 4) return;
+    moved = true;
+    handlers.onStart();
+  };
+  const end = (next: PointerEvent) => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", end);
+    window.removeEventListener("pointercancel", cancel);
+    if (!moved) return;
+    handlers.onFinish({ x: next.clientX, y: next.clientY });
+  };
+  const cancel = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", end);
+    window.removeEventListener("pointercancel", cancel);
+    if (moved) handlers.onCancel();
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", end);
+  window.addEventListener("pointercancel", cancel);
+}
+
+function swallowNextClick() {
+  const stop = (event: MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    window.removeEventListener("click", stop, true);
+  };
+  window.addEventListener("click", stop, true);
+  window.setTimeout(() => window.removeEventListener("click", stop, true), 0);
+}
+
 function RailButton({
   label,
   active,
@@ -529,8 +794,8 @@ function RailButton({
           aria-current={active ? "page" : undefined}
           onClick={onClick}
           className={cn(
-            "group relative flex size-12 shrink-0 appearance-none items-center justify-center rounded-2xl border-0 bg-transparent text-foreground transition-[border-radius,background-color] hover:rounded-xl hover:bg-neutral-200",
-            active && "rounded-xl bg-neutral-300 hover:bg-neutral-300",
+            "group relative flex size-12 shrink-0 appearance-none items-center justify-center rounded-2xl border-0 bg-transparent text-foreground transition-[border-radius,background-color] hover:rounded-xl hover:bg-neutral-300",
+            active && "rounded-xl bg-neutral-400 hover:bg-neutral-400",
           )}
         >
           <span
@@ -542,7 +807,7 @@ function RailButton({
           {children}
         </button>
       </TooltipTrigger>
-      <TooltipContent side="right" sideOffset={10}>
+      <TooltipContent side="right" sideOffset={4}>
         {label}
       </TooltipContent>
     </Tooltip>

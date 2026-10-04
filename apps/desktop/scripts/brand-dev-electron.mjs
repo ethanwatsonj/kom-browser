@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -17,7 +17,33 @@ try {
   process.exit(0);
 }
 
-const plist = path.join(electronDir, "dist/Electron.app/Contents/Info.plist");
+// macOS uses the .app directory name for the Dock tooltip, ahead of
+// CFBundleName / CFBundleDisplayName. path.txt is what the electron package
+// joins onto dist/ to find the binary, so it has to move with the rename.
+const pathFile = path.join(electronDir, "path.txt");
+const distDir = path.join(electronDir, "dist");
+const desiredName = `${name}.app`;
+let appDir = path.join(distDir, desiredName);
+
+if (existsSync(pathFile)) {
+  const relative = readFileSync(pathFile, "utf8").trim();
+  const segments = relative.split("/");
+  const currentName = segments[0];
+  if (currentName?.endsWith(".app") && currentName !== desiredName) {
+    const currentDir = path.join(distDir, currentName);
+    if (existsSync(currentDir) && !existsSync(appDir)) renameSync(currentDir, appDir);
+    segments[0] = desiredName;
+    writeFileSync(pathFile, segments.join("/"));
+  }
+}
+
+if (!existsSync(appDir)) {
+  const fallback = path.join(distDir, "Electron.app");
+  if (!existsSync(fallback)) process.exit(0);
+  appDir = fallback;
+}
+
+const plist = path.join(appDir, "Contents/Info.plist");
 if (!existsSync(plist)) process.exit(0);
 
 function read(key) {
@@ -34,7 +60,7 @@ for (const key of ["CFBundleName", "CFBundleDisplayName"]) {
 }
 
 const iconPng = path.join(path.dirname(fileURLToPath(import.meta.url)), "../resources/icon.png");
-const electronIcns = path.join(electronDir, "dist/Electron.app/Contents/Resources/electron.icns");
+const electronIcns = path.join(appDir, "Contents/Resources/electron.icns");
 if (existsSync(iconPng) && existsSync(path.dirname(electronIcns))) {
   const work = mkdtempSync(path.join(tmpdir(), "kom-icon-"));
   const iconset = path.join(work, "icon.iconset");
@@ -58,4 +84,10 @@ if (existsSync(iconPng) && existsSync(path.dirname(electronIcns))) {
   }
   execFileSync("iconutil", ["-c", "icns", iconset, "-o", electronIcns], { stdio: "inherit" });
   rmSync(work, { recursive: true, force: true });
+}
+
+const lsregister =
+  "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+if (existsSync(lsregister)) {
+  execFileSync(lsregister, ["-f", appDir], { stdio: "ignore" });
 }

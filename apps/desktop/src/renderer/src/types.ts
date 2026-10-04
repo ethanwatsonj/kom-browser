@@ -1,5 +1,12 @@
 import type { Community, CommunityType, Item, ItemKind, JobStatus } from "@malo/core";
 
+export type CommunityView = "page" | "gallery";
+
+export type TabDropPreview = {
+  title: string;
+  url: string;
+};
+
 export type FeedItem = Item & {
   communityName: string;
   communityType: CommunityType;
@@ -15,6 +22,7 @@ export type Settings = {
   location: string;
   modelProvider: string;
   modelName: string;
+  homeBackdrop: boolean;
   secrets: Record<string, boolean>;
   version: string;
 };
