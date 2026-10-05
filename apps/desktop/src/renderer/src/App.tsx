@@ -418,6 +418,13 @@ export function App() {
   }
 
   const focus = communities.find((community) => community.id === communityId) ?? null;
+  const barAddress = pageOpen
+    ? (active?.url ?? "")
+    : showSpotlight || screen !== "feed"
+      ? ""
+      : focus
+        ? `${focus.name}.kom`
+        : "Home.kom";
   const matched = capture ? bestCaptureMatch(capture.communities, capture) : null;
   const creating = setupMounted && setupIntent.current === "open";
   const homeActive = screen === "feed" && !reading && !holdPage;
@@ -479,12 +486,15 @@ export function App() {
           <div className="min-w-0 flex-1">
             <BrowserBar
               tab={active}
+              address={barAddress}
+              showTitle={pageOpen}
               addressRef={addressRef}
               findOpen={findOpen}
               matches={matches}
               onFindOpen={setFindOpen}
               view={communityView}
               showView={screen === "feed" && !pageOpen && !showSpotlight && !creating}
+              showControls={!setupMounted}
               onView={(next) => {
                 setCommunityView(next);
                 try {
@@ -496,6 +506,7 @@ export function App() {
               onNavigate={(address) => {
                 setScreen("feed");
                 closeSetup();
+                if (!pageOpen && address === barAddress) return;
                 if (showSpotlight) void submitSpotlight(address);
                 else void openAddress(address);
               }}

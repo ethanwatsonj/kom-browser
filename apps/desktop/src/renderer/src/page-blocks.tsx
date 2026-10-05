@@ -12,7 +12,7 @@ import {
   type BlockKind,
   type PageLayout,
 } from "@malo/core";
-import { Globe, Heart, HeartSolid, MediaImage, Pin, PinSolid, Plus, Quote, Text, Xmark } from "iconoir-react";
+import { Globe, Heart, HeartSolid, MediaImage, Pin, PinSolid, Plus, Text, Xmark } from "iconoir-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
@@ -37,9 +37,8 @@ const plainField =
   "border-transparent bg-transparent px-1 shadow-none focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent";
 
 const BLOCK_OPTIONS: { kind: BlockKind; label: string; hint: string; icon: typeof Text }[] = [
-  { kind: "text", label: "Text", hint: "A paragraph", icon: Text },
+  { kind: "text", label: "Snippet", hint: "A paragraph", icon: Text },
   { kind: "website", label: "Link", hint: "A page with an image preview", icon: Globe },
-  { kind: "clip", label: "Piece of a page", hint: "A passage and its source", icon: Quote },
   { kind: "image", label: "Image", hint: "A picture", icon: MediaImage },
 ];
 
@@ -333,7 +332,7 @@ export function PageBlocks({
           className="px-1 py-2 text-left text-muted-foreground"
           onClick={() => void insert("text", null).catch(fail)}
         >
-          Write, or add a link, a clip, or an image
+          Write, or add a link or an image
         </button>
       ) : (
         arranged.visual.map((key) => {
@@ -457,7 +456,7 @@ function BlockRow({
     const place = () => {
       const rect = fieldRef.current?.getBoundingClientRect();
       if (!rect) return;
-      const menuHeight = 196;
+      const menuHeight = 156;
       const below = rect.bottom + 4;
       const top = below + menuHeight > window.innerHeight ? Math.max(8, rect.top - menuHeight - 4) : below;
       setMenuBox({ top, left: rect.left });

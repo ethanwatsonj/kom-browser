@@ -97,7 +97,7 @@ export function SetupView({
           </Field>
         </FieldGroup>
         <div className="flex gap-2">
-          <Button className="bg-neutral-700 text-background hover:bg-neutral-800" disabled={busy || !name.trim()} onClick={() => void create()}>
+          <Button className="bg-neutral-1000 text-neutral-100 hover:bg-neutral-900" disabled={busy || !name.trim()} onClick={() => void create()}>
             {busy ? <Spinner data-icon="inline-start" /> : null}
             Form Community
           </Button>

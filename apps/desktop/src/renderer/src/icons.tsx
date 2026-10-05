@@ -21,6 +21,28 @@ import { cn } from "@/lib/utils";
 
 type IconoirIcon = ComponentType<SVGProps<SVGSVGElement>>;
 
+/** Compact six-point capture mark. Shorter arms and a heavier stroke than Iconoir's Asterisk. */
+export function CaptureIcon({ strokeWidth = 2.5, ...props }: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="1.5em"
+      height="1.5em"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      {...props}
+    >
+      <path d="M12 4v16" />
+      <path d="M5.07 8 18.93 16" />
+      <path d="M18.93 8 5.07 16" />
+    </svg>
+  );
+}
+
 /** Surviving Mars dome: hemisphere on a foundation line, stroked like the Iconoir set. */
 function Dome({ strokeWidth = 1.5, ...props }: SVGProps<SVGSVGElement>) {
   return (
