@@ -5,17 +5,17 @@ import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from "@
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { malo } from "./api";
 import { Wordmark } from "./wordmark";
 import { CommunitiesEmptyPage } from "./feed-view";
 import { KitchenSink } from "./kitchen-sink";
-import type { Settings } from "./types";
+import type { Appearance, Settings } from "./types";
 
 export const SETTINGS_SECTIONS = [
-  ["keys", "Keys"],
+  ["general", "General"],
   ["caps", "Caps"],
-  ["overall", "Overall"],
   ["browser", "Browser"],
   ["about", "About"],
   ["sink", "Kitchen sink"],
@@ -67,27 +67,70 @@ export function SettingsView({
       <div className={cn("mx-auto flex w-full flex-col gap-6 px-8 py-8", section === "sink" ? "max-w-4xl" : "max-w-2xl")}>
         <div className="flex flex-col gap-1">
           <h1 className="text-2xl font-semibold tracking-tight">{SETTINGS_SECTIONS.find(([id]) => id === section)?.[1]}</h1>
-          {section === "keys" ? (
-            <p className="text-sm text-muted-foreground">Bring your own key for Anthropic, ChatGPT, or Google. Keys stay in the macOS Keychain.</p>
-          ) : null}
         </div>
-        {section === "keys" ? (
+        {section === "general" ? (
+          <div className="flex flex-col gap-8">
+            <Field>
+              <FieldLabel id="appearance-label">Appearance</FieldLabel>
+              <ToggleGroup
+                type="single"
+                variant="outline"
+                spacing={0}
+                value={settings.appearance}
+                aria-labelledby="appearance-label"
+                onValueChange={(value) => {
+                  if (value === "light" || value === "dark" || value === "system") void save("appearance", value);
+                }}
+              >
+                {(
+                  [
+                    ["light", "Light"],
+                    ["dark", "Dark"],
+                    ["system", "System"],
+                  ] as const satisfies readonly (readonly [Appearance, string])[]
+                ).map(([value, label]) => (
+                  <ToggleGroupItem key={value} value={value}>
+                    {label}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+            </Field>
+            <div className="flex flex-col gap-4">
+              <div className="flex flex-col gap-1">
+                <h2 className="text-sm font-semibold">Keys</h2>
+                <p className="text-sm text-muted-foreground">Bring your own key for Anthropic, ChatGPT, or Google. Keys stay in the macOS Keychain.</p>
+              </div>
+              <FieldGroup>
+                {SECRET_FIELDS.map(([name, label]) => (
+                  <SecretField
+                    key={name}
+                    name={name}
+                    label={label}
+                    saved={Boolean(settings.secrets[name])}
+                    onSaved={async () => onChange({ ...settings, secrets: await malo().state().then((state) => state.settings.secrets) })}
+                  />
+                ))}
+                <Field>
+                  <FieldLabel htmlFor="model">Model name</FieldLabel>
+                  <Input id="model" defaultValue={settings.modelName} placeholder="claude-haiku-4-5 or gpt-4o-mini" onBlur={(event) => void save("model.name", event.target.value)} />
+                  <FieldDescription>Leave blank to use the default small model for whichever key is saved.</FieldDescription>
+                </Field>
+              </FieldGroup>
+            </div>
             <FieldGroup>
-              {SECRET_FIELDS.map(([name, label]) => (
-                <SecretField
-                  key={name}
-                  name={name}
-                  label={label}
-                  saved={Boolean(settings.secrets[name])}
-                  onSaved={async () => onChange({ ...settings, secrets: await malo().state().then((state) => state.settings.secrets) })}
+              <Field orientation="horizontal" className="items-start">
+                <Switch
+                  id="home-backdrop"
+                  checked={settings.homeBackdrop}
+                  onCheckedChange={(checked) => void save("home.backdrop", checked ? "1" : "0")}
                 />
-              ))}
-              <Field>
-                <FieldLabel htmlFor="model">Model name</FieldLabel>
-                <Input id="model" defaultValue={settings.modelName} placeholder="claude-haiku-4-5 or gpt-4o-mini" onBlur={(event) => void save("model.name", event.target.value)} />
-                <FieldDescription>Leave blank to use the default small model for whichever key is saved.</FieldDescription>
+                <FieldContent>
+                  <FieldLabel htmlFor="home-backdrop">Painting</FieldLabel>
+                  <FieldDescription>The landscape behind My Communities.</FieldDescription>
+                </FieldContent>
               </Field>
             </FieldGroup>
+          </div>
         ) : null}
         {section === "caps" ? (
             <FieldGroup>
@@ -101,21 +144,6 @@ export function SettingsView({
                 <FieldDescription>${settings.spentThisMonth.toFixed(2)} spent this month. Figures for model tokens are estimates.</FieldDescription>
               </Field>
             </FieldGroup>
-        ) : null}
-        {section === "overall" ? (
-          <FieldGroup>
-            <Field orientation="horizontal" className="items-start">
-              <Switch
-                id="home-backdrop"
-                checked={settings.homeBackdrop}
-                onCheckedChange={(checked) => void save("home.backdrop", checked ? "1" : "0")}
-              />
-              <FieldContent>
-                <FieldLabel htmlFor="home-backdrop">Painting</FieldLabel>
-                <FieldDescription>The landscape behind My Communities.</FieldDescription>
-              </FieldContent>
-            </Field>
-          </FieldGroup>
         ) : null}
         {section === "browser" ? (
           <div className="flex flex-col gap-4">

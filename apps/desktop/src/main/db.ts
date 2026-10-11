@@ -78,6 +78,7 @@ export class Store {
     this.ensure("location", "");
     this.ensure("model.provider", "anthropic");
     this.ensure("model.name", "");
+    this.ensure("appearance", "system");
     this.ensure("home.backdrop", "1");
   }
 

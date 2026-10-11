@@ -107,6 +107,15 @@ function windowBackground(): string {
   return nativeTheme.shouldUseDarkColors ? "#121a2c" : "#f2f2f2";
 }
 
+function storedAppearance(): "light" | "dark" | "system" {
+  const value = store.setting("appearance");
+  return value === "light" || value === "dark" ? value : "system";
+}
+
+function applyStoredAppearance() {
+  nativeTheme.themeSource = storedAppearance();
+}
+
 // electron-vite kills and relaunches the app on every main-process rebuild.
 // A new window shows itself and becomes the frontmost app. Remember whether
 // this dev session was already in front so a reload can stay out of the way.
@@ -476,6 +485,7 @@ app.whenReady().then(() => {
     return net.fetch(pathToFileURL(file).href);
   });
   store = new Store(mainPath());
+  applyStoredAppearance();
   createWindow();
   launchSettled = true;
   registerIpc();
@@ -827,9 +837,13 @@ function registerIpc() {
     });
   });
   ipcMain.handle("settings:set", (_event, input: { key: string; value: string }) => {
-    const allowed = new Set(["cost.perRunUsd", "cost.monthlyUsd", "location", "model.provider", "model.name", "home.backdrop"]);
+    const allowed = new Set(["cost.perRunUsd", "cost.monthlyUsd", "location", "model.provider", "model.name", "appearance", "home.backdrop"]);
     if (!allowed.has(input.key)) throw new Error("Unknown setting.");
+    if (input.key === "appearance" && input.value !== "light" && input.value !== "dark" && input.value !== "system") {
+      throw new Error("Unknown appearance.");
+    }
     store.setSetting(input.key, input.value);
+    if (input.key === "appearance") applyStoredAppearance();
     return settingsView();
   });
   ipcMain.handle("secrets:set", (_event, input: { name: string; value: string }) => {
@@ -981,6 +995,7 @@ function settingsView() {
     location: store.setting("location"),
     modelProvider: store.setting("model.provider"),
     modelName: store.setting("model.name"),
+    appearance: storedAppearance(),
     homeBackdrop: store.setting("home.backdrop") === "1",
     secrets: secretStatus(),
     version: app.getVersion(),

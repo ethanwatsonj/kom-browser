@@ -15,6 +15,8 @@ export type FeedItem = Item & {
   liked: boolean;
 };
 
+export type Appearance = "light" | "dark" | "system";
+
 export type Settings = {
   perRunUsd: string;
   monthlyUsd: string;
@@ -22,6 +24,7 @@ export type Settings = {
   location: string;
   modelProvider: string;
   modelName: string;
+  appearance: Appearance;
   homeBackdrop: boolean;
   secrets: Record<string, boolean>;
   version: string;

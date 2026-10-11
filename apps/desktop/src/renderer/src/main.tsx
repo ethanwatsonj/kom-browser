@@ -28,10 +28,19 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { message: str
 function ThemeClass() {
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => document.documentElement.classList.toggle("dark", media.matches);
+    const apply = () => {
+      const appearance = document.documentElement.dataset.appearance;
+      const dark = appearance === "dark" || (appearance !== "light" && media.matches);
+      document.documentElement.classList.toggle("dark", dark);
+    };
     apply();
     media.addEventListener("change", apply);
-    return () => media.removeEventListener("change", apply);
+    const observer = new MutationObserver(apply);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-appearance"] });
+    return () => {
+      media.removeEventListener("change", apply);
+      observer.disconnect();
+    };
   }, []);
   return null;
 }

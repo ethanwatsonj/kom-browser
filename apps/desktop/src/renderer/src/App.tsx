@@ -25,7 +25,7 @@ export function App() {
   const [reading, setReading] = useState(false);
   const [communities, setCommunities] = useState<Community[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>("keys");
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
   const [items, setItems] = useState<FeedItem[]>([]);
   const [arrivingId, setArrivingId] = useState<string | null>(null);
   const [feedFor, setFeedFor] = useState<string | null | undefined>(undefined);
@@ -77,6 +77,10 @@ export function App() {
     setDragTab(null);
     setHeldPreview(null);
   }, [communityId]);
+
+  useEffect(() => {
+    document.documentElement.dataset.appearance = settings?.appearance ?? "system";
+  }, [settings?.appearance]);
 
   useEffect(() => {
     if (!dragTab) return;
