@@ -1,5 +1,5 @@
 {
-  "name": "malo",
+  "name": "kom",
   "private": true,
   "version": "0.1.0",
   "workspaces": [
@@ -7,10 +7,10 @@
     "apps/*"
   ],
   "scripts": {
-    "dev": "npm run dev -w @malo/desktop",
-    "test": "npm run test -w @malo/core",
-    "typecheck": "npm run typecheck -w @malo/core && npm run typecheck -w @malo/desktop",
-    "build": "npm run build -w @malo/desktop"
+    "dev": "npm run dev -w @kom/desktop",
+    "test": "npm run test -w @kom/core",
+    "typecheck": "npm run typecheck -w @kom/core && npm run typecheck -w @kom/desktop",
+    "build": "npm run build -w @kom/desktop"
   },
   "allowScripts": {
     "esbuild@0.25.12": true,

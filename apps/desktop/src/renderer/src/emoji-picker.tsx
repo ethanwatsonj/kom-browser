@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { CommunityColor } from "@malo/core";
+import type { CommunityColor } from "@kom/core";
 import { NavArrowDown } from "iconoir-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Field, FieldLabel } from "@/components/ui/field";

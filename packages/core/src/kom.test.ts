@@ -176,7 +176,7 @@ test("community file round trip drops nothing structural", () => {
 test("blocks keep text, pages, clips, and images", () => {
   const text = cleanBlock({ kind: "text", text: "Hello" });
   assert.equal(text.ok && text.block.text, "Hello");
-  const image = cleanBlock({ kind: "image", url: "malo-media://asset/123e4567-e89b-12d3-a456-426614174000.png", title: "Still" });
+  const image = cleanBlock({ kind: "image", url: "kom-media://asset/123e4567-e89b-12d3-a456-426614174000.png", title: "Still" });
   assert.equal(image.ok && image.block.title, "Still");
   const website = cleanBlock({ kind: "website", url: "https://www.metmuseum.org/art/collection/search/10481", title: "Wine cup" });
   assert.equal(website.ok && website.block.title, "Wine cup");

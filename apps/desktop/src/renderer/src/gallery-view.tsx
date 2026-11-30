@@ -8,7 +8,7 @@ import {
   type Community,
   type PageLayout,
   type PagePreview,
-} from "@malo/core";
+} from "@kom/core";
 import { Globe, Heart, HeartSolid, Xmark } from "iconoir-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { malo } from "./api";
+import { kom } from "./api";
 import { LinkPreview, linkPreviewUrl } from "./link-preview";
 import type { FeedItem, TabDropPreview } from "./types";
 
@@ -102,7 +102,7 @@ export function GalleryView({
     }
     void Promise.all(
       ids.map(async (id) => {
-        const [blocks, layout] = await Promise.all([malo().blocks(id), malo().layout(id)]);
+        const [blocks, layout] = await Promise.all([kom().blocks(id), kom().layout(id)]);
         return { id, blocks, layout };
       }),
     )
@@ -164,19 +164,19 @@ export function GalleryView({
   async function commitDraft(fields: { text: string; url: string; title: string }) {
     if (!communityId || !draft) return;
     if (!itemsReady) throw new Error("The page is still opening.");
-    const saved = await malo().saveBlock({
+    const saved = await kom().saveBlock({
       communityId,
       kind: draft,
       text: fields.text,
       url: fields.url,
       title: fields.title,
     });
-    const [blocks, layout] = await Promise.all([malo().blocks(communityId), malo().layout(communityId)]);
+    const [blocks, layout] = await Promise.all([kom().blocks(communityId), kom().layout(communityId)]);
     const current = pageOrder({ blocks, items: pageItems, layout });
     const key = blockKey(saved.id);
     const visual = current.visual.includes(key) ? current.visual : [key, ...current.visual];
     const next = placeFirst(visual, current.pinned, key);
-    const savedLayout = await malo().saveLayout({ communityId, pinned: next.pinned, order: next.order });
+    const savedLayout = await kom().saveLayout({ communityId, pinned: next.pinned, order: next.order });
     loadGen.current += 1;
     setDraft(null);
     setPages((currentPages) => {
@@ -381,7 +381,7 @@ function BlockDraft({
               picking.current = true;
             }}
             onClick={() => {
-              void malo()
+              void kom()
                 .pickImage()
                 .then((picked) => {
                   picking.current = false;
@@ -1080,7 +1080,7 @@ function loadPreview(url: string): Promise<PagePreview> {
   if (inflight) return inflight;
   const pending = (async () => {
     try {
-      const previewPage = malo().previewPage;
+      const previewPage = kom().previewPage;
       if (typeof previewPage !== "function") return EMPTY_PREVIEW;
       return await previewPage(url);
     } catch {
@@ -1115,7 +1115,7 @@ function host(url: string): string {
 }
 
 function isDirectImage(url: string): boolean {
-  return url.startsWith("malo-media://") || /\.(png|jpe?g|gif|webp|avif)(\?|#|$)/i.test(url);
+  return url.startsWith("kom-media://") || url.startsWith("malo-media://") || /\.(png|jpe?g|gif|webp|avif)(\?|#|$)/i.test(url);
 }
 
 function shortDate(value: string): string {

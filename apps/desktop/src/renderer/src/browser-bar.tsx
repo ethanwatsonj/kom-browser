@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { CaptureIcon } from "./icons";
-import { malo } from "./api";
+import { kom } from "./api";
 import type { CommunityView, TabState } from "./types";
 
 const noDrag = "[-webkit-app-region:no-drag]";
@@ -67,7 +67,7 @@ export function BrowserBar({
               disabled={!tab?.canGoBack}
               onClick={() => {
                 if (!tab) return;
-                void malo().back(tab.id);
+                void kom().back(tab.id);
                 if (tab.url) onShowPage();
               }}
             >
@@ -81,7 +81,7 @@ export function BrowserBar({
               disabled={!tab?.canGoForward}
               onClick={() => {
                 if (!tab) return;
-                void malo().forward(tab.id);
+                void kom().forward(tab.id);
                 if (tab.url) onShowPage();
               }}
             >
@@ -95,7 +95,7 @@ export function BrowserBar({
               disabled={!tab?.url}
               onClick={() => {
                 if (!tab) return;
-                void malo().reload(tab.id);
+                void kom().reload(tab.id);
                 onShowPage();
               }}
             >
@@ -166,7 +166,7 @@ export function BrowserBar({
           onSubmit={(event) => {
             event.preventDefault();
             const text = new FormData(event.currentTarget).get("find");
-            if (typeof text === "string") void malo().find(tab.id, text);
+            if (typeof text === "string") void kom().find(tab.id, text);
           }}
         >
           <Input name="find" aria-label="Find" placeholder="Find in page" autoFocus className="h-7 max-w-sm" />
@@ -176,7 +176,7 @@ export function BrowserBar({
             variant="ghost"
             size="sm"
             onClick={() => {
-              void malo().stopFind(tab.id);
+              void kom().stopFind(tab.id);
               onFindOpen(false);
             }}
           >

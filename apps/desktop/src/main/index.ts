@@ -37,7 +37,7 @@ import {
   type Schedule,
   type SourceKind,
   type TasteProfile,
-} from "@malo/core";
+} from "@kom/core";
 import { identityFor, proposeFor, refreshCommunity, writeProfileFor } from "./agent-run";
 import { Browser, askPermission } from "./browser";
 import { Store } from "./db";
@@ -56,7 +56,7 @@ let browser: Browser;
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 function mainPath(): string {
-  return path.join(app.getPath("userData"), "malo.db");
+  return path.join(app.getPath("userData"), "kom.db");
 }
 
 function communityCount(filename: string): number | null {
@@ -72,21 +72,44 @@ function communityCount(filename: string): number | null {
   }
 }
 
-// Earlier names left the library in Malo, then Community.
+function copyDb(from: string, to: string) {
+  for (const suffix of ["", "-wal", "-shm"]) {
+    const file = `${to}${suffix}`;
+    if (existsSync(file)) unlinkSync(file);
+  }
+  copyFileSync(from, to);
+  for (const suffix of ["-wal", "-shm"]) {
+    const side = `${from}${suffix}`;
+    if (existsSync(side)) copyFileSync(side, `${to}${suffix}`);
+  }
+}
+
+function libraryDb(dir: string): string | null {
+  for (const name of ["kom.db", "malo.db"]) {
+    const file = path.join(dir, name);
+    if ((communityCount(file) ?? 0) > 0) return file;
+  }
+  return null;
+}
+
+// Earlier names left the library in Malo, then Community; this folder used malo.db.
 function adoptLegacyLibrary() {
   const current = app.getPath("userData");
   const currentDb = mainPath();
   if (communityCount(currentDb) !== 0) return;
+  const localLegacy = path.join(current, "malo.db");
+  if ((communityCount(localLegacy) ?? 0) > 0) {
+    copyDb(localLegacy, currentDb);
+    return;
+  }
   const sources = ["Malo", "Community"]
     .map((name) => path.join(app.getPath("appData"), name))
     .filter((dir) => path.resolve(dir) !== path.resolve(current));
-  const library = [...sources].reverse().find((dir) => (communityCount(path.join(dir, "malo.db")) ?? 0) > 0);
+  const library = [...sources].reverse().find((dir) => libraryDb(dir));
   if (!library) return;
-  for (const suffix of ["", "-wal", "-shm"]) {
-    const file = `${currentDb}${suffix}`;
-    if (existsSync(file)) unlinkSync(file);
-  }
-  copyFileSync(path.join(library, "malo.db"), currentDb);
+  const from = libraryDb(library);
+  if (!from) return;
+  copyDb(from, currentDb);
   const secretsFrom = [library, ...sources].find((dir) => existsSync(path.join(dir, "secrets.json")));
   const currentSecrets = path.join(current, "secrets.json");
   if (secretsFrom && !existsSync(currentSecrets)) copyFileSync(path.join(secretsFrom, "secrets.json"), currentSecrets);
@@ -96,9 +119,9 @@ function adoptLegacyLibrary() {
     const legacyMedia = path.join(dir, "media");
     if (!existsSync(legacyMedia)) continue;
     for (const name of readdirSync(legacyMedia)) {
-      const from = path.join(legacyMedia, name);
-      const to = path.join(currentMedia, name);
-      if (!existsSync(to)) copyFileSync(from, to);
+      const mediaFrom = path.join(legacyMedia, name);
+      const mediaTo = path.join(currentMedia, name);
+      if (!existsSync(mediaTo)) copyFileSync(mediaFrom, mediaTo);
     }
   }
 }
@@ -321,8 +344,8 @@ function createWindow(options?: { focus?: boolean }) {
 
 function browserSessions() {
   if (wiredSessions) return wiredSessions;
-  const persist = session.fromPartition("persist:malo");
-  const priv = session.fromPartition("malo-private");
+  const persist = session.fromPartition("persist:kom");
+  const priv = session.fromPartition("kom-private");
   for (const ses of [persist, priv]) {
     ses.setPermissionRequestHandler((_contents, permission, callback) => {
       void askPermission(permission).then(callback);
@@ -464,11 +487,10 @@ function asTaste(value: unknown): TasteProfile {
   };
 }
 
+const mediaPrivileges = { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true };
 protocol.registerSchemesAsPrivileged([
-  {
-    scheme: "malo-media",
-    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
-  },
+  { scheme: "kom-media", privileges: mediaPrivileges },
+  { scheme: "malo-media", privileges: mediaPrivileges },
 ]);
 
 app.setName("Kom");
@@ -478,12 +500,14 @@ app.whenReady().then(() => {
   mkdirSync(app.getPath("userData"), { recursive: true });
   adoptLegacyLibrary();
   mkdirSync(mediaRoot(), { recursive: true });
-  protocol.handle("malo-media", (request) => {
+  const serveMedia = (request: Request) => {
     const name = mediaFileName(request.url);
     const file = name ? mediaPath(name) : null;
     if (!file) return new Response(null, { status: 404 });
     return net.fetch(pathToFileURL(file).href);
-  });
+  };
+  protocol.handle("kom-media", serveMedia);
+  protocol.handle("malo-media", serveMedia);
   store = new Store(mainPath());
   applyStoredAppearance();
   createWindow();
@@ -719,7 +743,7 @@ function registerIpc() {
     const name = `${randomUUID()}${ext === ".jpeg" ? ".jpg" : ext}`;
     mkdirSync(mediaRoot(), { recursive: true });
     copyFileSync(filePath, path.join(mediaRoot(), name));
-    return `malo-media://asset/${name}`;
+    return `kom-media://asset/${name}`;
   });
   ipcMain.handle("source:save", (_event, input: Record<string, unknown>) => {
     const communityId = String(input.communityId ?? "");

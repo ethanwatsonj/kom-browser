@@ -1,8 +1,8 @@
-import { applyCommunityProfile, communityProfile, type Community } from "@malo/core";
+import { applyCommunityProfile, communityProfile, type Community } from "@kom/core";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Textarea } from "@/components/ui/textarea";
-import { malo } from "./api";
+import { kom } from "./api";
 
 export function CommunityProfile({ community, onSaved }: { community: Community; onSaved: () => void }) {
   const saved = communityProfile(community);
@@ -32,7 +32,7 @@ export function CommunityProfile({ community, onSaved }: { community: Community;
     if (nextText === saved.trim()) return;
     const next = applyCommunityProfile(community, nextText);
     try {
-      await malo().saveCommunity({
+      await kom().saveCommunity({
         ...next,
         taste: { ...next.taste, include: [], exclude: [] },
       });

@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { malo } from "./api";
+import { kom } from "./api";
 import { CommunityIcon } from "./icons";
 import type { CaptureOffer } from "./types";
 
@@ -26,7 +26,7 @@ export function CapturePanel({
   async function add() {
     setBusy(true);
     try {
-      await malo().captureAdd({ communityId, url: offer.url, title: offer.title, summary });
+      await kom().captureAdd({ communityId, url: offer.url, title: offer.title, summary });
       toast.success("Saved to the community.");
       onSaved();
       onDone();
@@ -38,7 +38,7 @@ export function CapturePanel({
   }
 
   async function skip() {
-    await malo().feedback({ communityId, url: offer.url, signal: "skip" });
+    await kom().feedback({ communityId, url: offer.url, signal: "skip" });
     onDone();
   }
 

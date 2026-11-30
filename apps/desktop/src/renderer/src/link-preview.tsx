@@ -1,8 +1,8 @@
-import type { PagePreview } from "@malo/core";
+import type { PagePreview } from "@kom/core";
 import { Globe } from "iconoir-react";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
-import { malo } from "./api";
+import { kom } from "./api";
 
 function emptyPreview(): PagePreview {
   return { title: "", description: "", image: "", imageWidth: 0, imageHeight: 0, video: "", icon: "", site: "" };
@@ -33,7 +33,7 @@ export function LinkPreview({
     setVideoOk(true);
     setIconOk(true);
     try {
-      const previewPage = malo().previewPage;
+      const previewPage = kom().previewPage;
       if (typeof previewPage !== "function") return;
       void previewPage(url)
         .then((next) => {

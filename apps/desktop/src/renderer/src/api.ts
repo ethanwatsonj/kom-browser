@@ -1,4 +1,4 @@
-import type { Block, BlockKind, Community, CommunityColor, CommunityType, PageLayout, PagePreview, Schedule, TasteProfile } from "@malo/core";
+import type { Block, BlockKind, Community, CommunityColor, CommunityType, PageLayout, PagePreview, Schedule, TasteProfile } from "@kom/core";
 import type { CaptureOffer, CommunityDetail, FeedItem, IdentityResult, ProposedSource, RefreshResult, Settings, TabState } from "./types";
 
 type Bridge = {
@@ -136,7 +136,7 @@ function previewLayout(input: unknown): PageLayout {
 }
 
 // The Vite renderer is also opened in a normal browser, where Electron never
-// injects window.malo. This stub keeps the shell from crashing on subscribe.
+// injects window.kom. This stub keeps the shell from crashing on subscribe.
 function previewBridge(): Bridge {
   const off = () => undefined;
   return {
@@ -192,12 +192,12 @@ function previewBridge(): Bridge {
   };
 }
 
-export function malo(): Bridge {
-  return window.malo ?? previewBridge();
+export function kom(): Bridge {
+  return window.kom ?? previewBridge();
 }
 
 declare global {
   interface Window {
-    malo: Bridge;
+    kom: Bridge;
   }
 }

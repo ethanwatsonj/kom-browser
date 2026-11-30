@@ -7,7 +7,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
-import { malo } from "./api";
+import { kom } from "./api";
 import { Wordmark } from "./wordmark";
 import { CommunitiesEmptyPage } from "./feed-view";
 import { KitchenSink } from "./kitchen-sink";
@@ -45,12 +45,12 @@ export function SettingsView({
   const [downloads, setDownloads] = useState<{ id: string; filename: string; state: string }[]>([]);
 
   useEffect(() => {
-    void malo().history().then(setHistory);
-    void malo().downloads().then(setDownloads);
+    void kom().history().then(setHistory);
+    void kom().downloads().then(setDownloads);
   }, []);
 
   async function save(key: string, value: string) {
-    const next = await malo().setSetting(key, value);
+    const next = await kom().setSetting(key, value);
     onChange(next);
   }
 
@@ -107,7 +107,7 @@ export function SettingsView({
                     name={name}
                     label={label}
                     saved={Boolean(settings.secrets[name])}
-                    onSaved={async () => onChange({ ...settings, secrets: await malo().state().then((state) => state.settings.secrets) })}
+                    onSaved={async () => onChange({ ...settings, secrets: await kom().state().then((state) => state.settings.secrets) })}
                   />
                 ))}
                 <Field>
@@ -149,7 +149,7 @@ export function SettingsView({
           <div className="flex flex-col gap-4">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold">History</h2>
-              <Button variant="outline" size="sm" onClick={() => void malo().clearHistory().then(() => setHistory([]))}>
+              <Button variant="outline" size="sm" onClick={() => void kom().clearHistory().then(() => setHistory([]))}>
                 Clear
               </Button>
             </div>
@@ -165,7 +165,7 @@ export function SettingsView({
             <Button
               variant="outline"
               onClick={() => {
-                void malo()
+                void kom()
                   .importCommunity()
                   .then((id) => {
                     if (id) return onImport(id);
@@ -205,7 +205,7 @@ function SecretField({ name, label, saved, onSaved }: { name: string; label: str
         <Button
           variant="outline"
           onClick={() => {
-            void malo()
+            void kom()
               .setSecret(name, value)
               .then(() => {
                 setValue("");

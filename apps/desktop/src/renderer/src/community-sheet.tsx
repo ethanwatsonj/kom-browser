@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Community } from "@malo/core";
+import type { Community } from "@kom/core";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { malo } from "./api";
+import { kom } from "./api";
 import { ColorPicker } from "./color-picker";
 import { CommunityProfile } from "./community-profile";
 import { EmojiPicker } from "./emoji-picker";
@@ -33,10 +33,10 @@ export function CommunitySheet({
       setDetail(null);
       return;
     }
-    void malo().community(communityId).then(setDetail);
-    return malo().onProfile((id) => {
+    void kom().community(communityId).then(setDetail);
+    return kom().onProfile((id) => {
       if (id !== communityId) return;
-      void malo().community(communityId).then(setDetail);
+      void kom().community(communityId).then(setDetail);
     });
   }, [communityId]);
 
@@ -45,12 +45,12 @@ export function CommunitySheet({
 
   async function save(next: Community) {
     try {
-      await malo().saveCommunity(next);
+      await kom().saveCommunity(next);
       onChanged();
-      setDetail(await malo().community(next.id));
+      setDetail(await kom().community(next.id));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not save the community.");
-      setDetail(await malo().community(next.id));
+      setDetail(await kom().community(next.id));
     }
   }
 
@@ -85,7 +85,7 @@ export function CommunitySheet({
                     onBlur={(event) => {
                       const name = event.target.value.trim();
                       if (!name) {
-                        void malo().community(community.id).then(setDetail);
+                        void kom().community(community.id).then(setDetail);
                         return;
                       }
                       void save({ ...community, name });
@@ -128,14 +128,14 @@ export function CommunitySheet({
                 community={community}
                 onSaved={() => {
                   onChanged();
-                  void malo().community(community.id).then(setDetail);
+                  void kom().community(community.id).then(setDetail);
                 }}
               />
               <div className="flex gap-2">
                 <Button
                   variant="outline"
                   onClick={() =>
-                    void malo()
+                    void kom()
                       .clearSkips(community.id)
                       .then(() => {
                         onChanged();
@@ -166,7 +166,7 @@ export function CommunitySheet({
               variant="destructive"
               onClick={() => {
                 if (!community) return;
-                void malo().deleteCommunity(community.id).then(() => {
+                void kom().deleteCommunity(community.id).then(() => {
                   setConfirmDelete(false);
                   onClose();
                   onChanged();

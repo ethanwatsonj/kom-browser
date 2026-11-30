@@ -11,7 +11,7 @@ import {
   type Block,
   type BlockKind,
   type PageLayout,
-} from "@malo/core";
+} from "@kom/core";
 import { Globe, Heart, HeartSolid, MediaImage, Pin, PinSolid, Plus, Text, Xmark } from "iconoir-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -29,7 +29,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { malo } from "./api";
+import { kom } from "./api";
 import { LinkPreview, linkPreviewUrl } from "./link-preview";
 import type { FeedItem, TabDropPreview } from "./types";
 
@@ -106,7 +106,7 @@ export function PageBlocks({
     if (sameLayout(layoutRef.current, next)) return;
     layoutRef.current = next;
     setLayout(next);
-    void malo()
+    void kom()
       .saveLayout({ communityId: communityRef.current, pinned: next.pinned, order: next.order })
       .catch(fail);
   }
@@ -121,7 +121,7 @@ export function PageBlocks({
       setLayout(null);
       setLayoutReady(false);
     }
-    void Promise.all([malo().blocks(communityId), malo().layout(communityId)])
+    void Promise.all([kom().blocks(communityId), kom().layout(communityId)])
       .then(([next, saved]) => {
         if (cancelled || communityRef.current !== communityId) return;
         layoutRef.current = saved;
@@ -159,7 +159,7 @@ export function PageBlocks({
 
   function save(block: Block) {
     return enqueue(async () => {
-      const saved = await malo().saveBlock({
+      const saved = await kom().saveBlock({
         id: block.id,
         communityId,
         kind: block.kind,
@@ -177,7 +177,7 @@ export function PageBlocks({
 
   function insertFirst(kind: BlockKind) {
     return enqueue(async () => {
-      const saved = await malo().saveBlock({ communityId, kind, text: "", url: "", title: "" });
+      const saved = await kom().saveBlock({ communityId, kind, text: "", url: "", title: "" });
       const list = [saved, ...listRef.current.filter((entry) => entry.id !== saved.id)];
       publish(communityId, list);
       const key = blockKey(saved.id);
@@ -201,7 +201,7 @@ export function PageBlocks({
     return enqueue(async () => {
       const afterBlock = afterKey ? parseEntryKey(afterKey) : null;
       const afterId = afterBlock?.kind === "block" ? afterBlock.id : null;
-      const saved = await malo().saveBlock({ communityId, kind, text, url: "", title: "", afterId });
+      const saved = await kom().saveBlock({ communityId, kind, text, url: "", title: "", afterId });
       const list = [...listRef.current];
       const after = afterId ? list.findIndex((entry) => entry.id === afterId) : list.length - 1;
       list.splice(after + 1, 0, saved);
@@ -231,7 +231,7 @@ export function PageBlocks({
     return enqueue(async () => {
       const index = listRef.current.findIndex((entry) => entry.id === id);
       const previous = listRef.current[index - 1];
-      await malo().deleteBlock(id);
+      await kom().deleteBlock(id);
       publish(
         communityId,
         listRef.current.filter((entry) => entry.id !== id),
@@ -293,9 +293,9 @@ export function PageBlocks({
 
   function pick(block: Block) {
     return enqueue(async () => {
-      const url = await malo().pickImage();
+      const url = await kom().pickImage();
       if (!url) return;
-      const saved = await malo().saveBlock({
+      const saved = await kom().saveBlock({
         id: block.id,
         communityId,
         kind: "image",
@@ -728,7 +728,7 @@ function BlockRow({
           liked={liked}
           onPin={onPin}
           onLike={() =>
-            malo().feedback({ communityId: block.communityId, url: block.url, signal: "like" }).then(() => undefined)
+            kom().feedback({ communityId: block.communityId, url: block.url, signal: "like" }).then(() => undefined)
           }
           onSkip={() => void onRemove().catch(fail)}
           onLikedChange={setLiked}

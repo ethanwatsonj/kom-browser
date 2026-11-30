@@ -1,4 +1,4 @@
-import type { BlockKind, Community } from "@malo/core";
+import type { BlockKind, Community } from "@kom/core";
 import { Heart, HeartSolid, Plus, Xmark } from "iconoir-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -7,7 +7,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useEffect, useRef, useState } from "react";
-import { malo } from "./api";
+import { kom } from "./api";
 import { AddBlockButton, PageBlocks } from "./page-blocks";
 import { CommunitiesMark, CommunityMark } from "./icons";
 import { CommunityPreview } from "./community-preview";
@@ -66,11 +66,11 @@ export function FeedView({
   }, [dropPreview]);
 
   async function like(item: FeedItem) {
-    await malo().feedback({ communityId: item.communityId, itemId: item.id, url: item.url, signal: "like" });
+    await kom().feedback({ communityId: item.communityId, itemId: item.id, url: item.url, signal: "like" });
   }
 
   async function skip(item: FeedItem) {
-    await malo().feedback({ communityId: item.communityId, itemId: item.id, url: item.url, signal: "skip" });
+    await kom().feedback({ communityId: item.communityId, itemId: item.id, url: item.url, signal: "skip" });
     onChanged();
   }
 

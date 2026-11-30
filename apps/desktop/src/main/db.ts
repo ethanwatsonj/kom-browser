@@ -31,7 +31,7 @@ import {
   type SourceKind,
   type Suggestion,
   type TasteProfile,
-} from "@malo/core";
+} from "@kom/core";
 
 type DB = ReturnType<typeof drizzle>;
 

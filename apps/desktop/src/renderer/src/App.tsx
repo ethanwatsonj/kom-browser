@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type TransitionEvent } from "react";
-import { bestCaptureMatch, blockKey, canonicalUrl, normalizeAddress, pageOrder, placeFirst, type Community, type CommunityColor } from "@malo/core";
+import { bestCaptureMatch, blockKey, canonicalUrl, normalizeAddress, pageOrder, placeFirst, type Community, type CommunityColor } from "@kom/core";
 import { Globe, Plus, Settings as SettingsIcon, Xmark } from "iconoir-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { malo } from "./api";
+import { kom } from "./api";
 import { BrowserBar } from "./browser-bar";
 import { CapturePanel } from "./capture-panel";
 import { CommunitySheet } from "./community-sheet";
@@ -150,11 +150,11 @@ export function App() {
 
   const reload = useCallback(async (nextCommunityId = communityId) => {
     const ticket = ++feedRequest.current;
-    const state = await malo().state();
+    const state = await kom().state();
     if (ticket !== feedRequest.current) return;
     setCommunities(state.communities);
     setSettings(state.settings);
-    const feed = nextCommunityId ? await malo().feed(nextCommunityId) : state.feed;
+    const feed = nextCommunityId ? await kom().feed(nextCommunityId) : state.feed;
     if (ticket !== feedRequest.current) return;
     setItems(feed.items);
     setDigest(feed.digest);
@@ -172,14 +172,14 @@ export function App() {
   }, [communityId]);
 
   useEffect(() => {
-    const offTabs = malo().onTabs(setTabs);
-    const offFound = malo().onFound(setMatches);
-    const offCapture = malo().onCapture(setCapture);
-    const offProfile = malo().onProfile(() => {
+    const offTabs = kom().onTabs(setTabs);
+    const offFound = kom().onFound(setMatches);
+    const offCapture = kom().onCapture(setCapture);
+    const offProfile = kom().onProfile(() => {
       void reloadRef.current();
     });
-    const offFeedItem = malo().onFeedItem((item) => enqueueArrival.current(item));
-    const offShortcut = malo().onShortcut((action) => {
+    const offFeedItem = kom().onFeedItem((item) => enqueueArrival.current(item));
+    const offShortcut = kom().onShortcut((action) => {
       if (action === "focus-address") addressRef.current?.focus();
       if (action === "find") {
         setFindOpen(true);
@@ -204,7 +204,7 @@ export function App() {
   }, [holdPage, active, composeId]);
 
   useLayoutEffect(() => {
-    void malo().setTabCommunity(communityId);
+    void kom().setTabCommunity(communityId);
   }, [communityId]);
 
   useEffect(() => {
@@ -221,12 +221,12 @@ export function App() {
   useLayoutEffect(() => {
     const element = viewportRef.current;
     if (!pageOpen || !element) {
-      void malo().setBounds({ x: 0, y: 0, width: 0, height: 0 });
+      void kom().setBounds({ x: 0, y: 0, width: 0, height: 0 });
       return;
     }
     const send = () => {
       const rect = element.getBoundingClientRect();
-      void malo().setBounds({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+      void kom().setBounds({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
     };
     send();
     const observer = new ResizeObserver(send);
@@ -262,14 +262,14 @@ export function App() {
   }
 
   async function chooseCommunity(id: string | null) {
-    if (active) void malo().stopFind(active.id);
+    if (active) void kom().stopFind(active.id);
     setFindOpen(false);
     setCommunityId(id);
     setScreen("feed");
     setReading(false);
     setHoldPage(false);
     closeSetup();
-    void malo().setTabCommunity(id);
+    void kom().setTabCommunity(id);
     await reload(id);
   }
 
@@ -313,7 +313,7 @@ export function App() {
   function showNewTab(isPrivate: boolean) {
     pendingTab.current = null;
     setComposeId(null);
-    if (activeRef.current) void malo().stopFind(activeRef.current.id);
+    if (activeRef.current) void kom().stopFind(activeRef.current.id);
     setPendingPrivate(isPrivate);
     setHoldPage(true);
     setScreen("feed");
@@ -325,7 +325,7 @@ export function App() {
 
   function openNewTab(isPrivate = false) {
     showNewTab(isPrivate);
-    const pending = malo().newTab(isPrivate, communityId);
+    const pending = kom().newTab(isPrivate, communityId);
     pendingTab.current = pending;
     void pending.then((id) => {
       if (pendingTab.current === pending) setComposeId(id);
@@ -352,11 +352,11 @@ export function App() {
       pendingTab.current = null;
       setComposeId(null);
       if (existing) {
-        await malo().activateTab(existing.id);
-        if (itemId) await malo().navigate(existing.id, url, itemId);
+        await kom().activateTab(existing.id);
+        if (itemId) await kom().navigate(existing.id, url, itemId);
       } else {
-        const tabId = await malo().newTab(false, communityId);
-        await malo().navigate(tabId, url, itemId);
+        const tabId = await kom().newTab(false, communityId);
+        await kom().navigate(tabId, url, itemId);
       }
       setHoldPage(false);
       setReading(true);
@@ -367,8 +367,8 @@ export function App() {
   }
 
   async function openAddress(url: string, itemId?: string) {
-    const tabId = active?.id ?? (await malo().newTab(false, communityId));
-    await malo().navigate(tabId, url, itemId);
+    const tabId = active?.id ?? (await kom().newTab(false, communityId));
+    await kom().navigate(tabId, url, itemId);
     setHoldPage(false);
     setReading(true);
   }
@@ -381,20 +381,20 @@ export function App() {
     setHeldPreview(preview);
     try {
       const pageTitle = tab.title.trim();
-      const saved = await malo().saveBlock({
+      const saved = await kom().saveBlock({
         communityId: id,
         kind: "website",
         text: "",
         url: tab.url,
         title: pageTitle && pageTitle !== "New tab" ? pageTitle : "",
       });
-      const [blocks, layout] = await Promise.all([malo().blocks(id), malo().layout(id)]);
+      const [blocks, layout] = await Promise.all([kom().blocks(id), kom().layout(id)]);
       const pageItems = itemsRef.current.filter((item) => item.communityId === id);
       const current = pageOrder({ blocks, items: pageItems, layout });
       const key = blockKey(saved.id);
       const visual = current.visual.includes(key) ? current.visual : [...current.visual, key];
       const next = placeFirst(visual, current.pinned, key);
-      await malo().saveLayout({ communityId: id, pinned: next.pinned, order: next.order });
+      await kom().saveLayout({ communityId: id, pinned: next.pinned, order: next.order });
       if (communityRef.current === id) setPageEpoch((epoch) => epoch + 1);
       else setHeldPreview(null);
       if (notify) {
@@ -415,7 +415,7 @@ export function App() {
     const tabId = created ?? (current && !current.url ? current.id : null);
     if (!tabId) return;
     pendingTab.current = null;
-    await malo().navigate(tabId, address);
+    await kom().navigate(tabId, address);
     setHoldPage(false);
     setReading(true);
     setScreen("feed");
@@ -601,7 +601,7 @@ export function App() {
                         }}
                         onClick={() => {
                           pendingTab.current = null;
-                          void malo().activateTab(tab.id);
+                          void kom().activateTab(tab.id);
                           setHoldPage(false);
                           setReading(true);
                           setScreen("feed");
@@ -625,7 +625,7 @@ export function App() {
                           "mr-1 shrink-0 rounded-xs p-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
                           tab.active && reading && !holdPage ? "hover:bg-neutral-400" : "hover:bg-neutral-300",
                         )}
-                        onClick={() => void malo().closeTab(tab.id)}
+                        onClick={() => void kom().closeTab(tab.id)}
                       >
                         <Xmark className="size-3.5" />
                       </button>
@@ -687,7 +687,7 @@ export function App() {
               onChanged={() => void reload()}
               onRefresh={async () => {
                 if (!focus) return;
-                const result = await malo().refresh(focus.id);
+                const result = await kom().refresh(focus.id);
                 toast.success(result.stopped ? "Refresh stopped at the cost cap." : `Found ${result.itemsFound} items.`);
                 if (result.errors[0]) toast.error(result.errors[0]);
                 await settleArrivals();
@@ -739,7 +739,7 @@ export function App() {
   );
 }
 
-const COMMUNITY_VIEW_KEY = "malo.community-view";
+const COMMUNITY_VIEW_KEY = "kom.community-view";
 
 function readCommunityView(): CommunityView {
   try {

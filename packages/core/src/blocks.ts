@@ -18,7 +18,8 @@ export function mediaFileName(url: string): string | null {
   } catch {
     return null;
   }
-  if (parsed.protocol !== "malo-media:" || parsed.hostname !== "asset") return null;
+  // Older libraries stored malo-media:// assets; both schemes resolve the same files.
+  if ((parsed.protocol !== "kom-media:" && parsed.protocol !== "malo-media:") || parsed.hostname !== "asset") return null;
   const name = parsed.pathname.replace(/^\//, "");
   if (name.includes("/") || name.includes("\\") || !MEDIA_NAME.test(name)) return null;
   return name;

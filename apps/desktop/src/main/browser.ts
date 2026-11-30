@@ -1,6 +1,6 @@
 import { dialog, type BrowserWindow, type Session, type WebContentsView } from "electron";
 import { WebContentsView as View } from "electron";
-import { canonicalUrl, isSensitiveUrl, normalizeAddress, previewFromDocument, type PagePreview } from "@malo/core";
+import { canonicalUrl, isSensitiveUrl, normalizeAddress, previewFromDocument, type PagePreview } from "@kom/core";
 import { randomUUID } from "node:crypto";
 
 export type TabState = {
@@ -276,7 +276,7 @@ export class Browser {
     if (tab.view) return tab.view;
     const view = new View({
       webPreferences: {
-        partition: tab.private ? "malo-private" : "persist:malo",
+        partition: tab.private ? "kom-private" : "persist:kom",
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,

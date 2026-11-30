@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { plainProfile, TEMPLATES, type CommunityColor } from "@malo/core";
+import { plainProfile, TEMPLATES, type CommunityColor } from "@kom/core";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import { malo } from "./api";
+import { kom } from "./api";
 import { ColorPicker } from "./color-picker";
 import { IconMenu } from "./emoji-picker";
 import { CommunityMark } from "./icons";
@@ -53,13 +53,13 @@ export function SetupView({
   async function create() {
     setBusy(true);
     try {
-      const community = await malo().saveCommunity({
+      const community = await kom().saveCommunity({
         ...draft(),
         name: name.trim(),
         schedule: "daily",
         captureEnabled: false,
       });
-      const refreshed = await malo().refresh(community.id);
+      const refreshed = await kom().refresh(community.id);
       if (refreshed.errors[0]) toast.error(refreshed.errors[0]);
       else toast.success(`First sweep found ${refreshed.itemsFound} items.`);
       await onCreated(community.id);

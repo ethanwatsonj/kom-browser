@@ -1,4 +1,4 @@
-import type { Community, CommunityType, Item, ItemKind, JobStatus } from "@malo/core";
+import type { Community, CommunityType, Item, ItemKind, JobStatus } from "@kom/core";
 
 export type CommunityView = "page" | "gallery";
 

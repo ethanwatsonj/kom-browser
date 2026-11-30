@@ -1,4 +1,4 @@
-import { COMMUNITY_COLORS, communityShade, type CommunityColor } from "@malo/core";
+import { COMMUNITY_COLORS, communityShade, type CommunityColor } from "@kom/core";
 import { Field, FieldLabel } from "@/components/ui/field";
 
 const COLOR_LABEL: Record<CommunityColor, string> = {

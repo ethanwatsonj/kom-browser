@@ -58,4 +58,4 @@ function subscribe<T>(channel: string, callback: (value: T) => void) {
   return () => ipcRenderer.removeListener(channel, listener as Parameters<typeof ipcRenderer.on>[1]);
 }
 
-contextBridge.exposeInMainWorld("malo", api);
+contextBridge.exposeInMainWorld("kom", api);

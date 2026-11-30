@@ -24,8 +24,8 @@ const tasteSchema = z.object({
   examples: z.array(z.string()),
 });
 
-const fileSchema = z.object({
-  malo: z.literal(1),
+const fileBodySchema = z.object({
+  kom: z.literal(1),
   community: z.object({
     name: z.string().min(1),
     emoji: z.string().default(""),
@@ -82,6 +82,18 @@ const fileSchema = z.object({
     .default([]),
 });
 
+// Older exports used malo: 1; normalize before validating.
+const fileSchema = z.preprocess((value) => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const record = value as Record<string, unknown>;
+  if (record.kom === 1) return record;
+  if (record.malo === 1) {
+    const { malo: _legacy, ...rest } = record;
+    return { ...rest, kom: 1 };
+  }
+  return value;
+}, fileBodySchema);
+
 export type CommunityFile = z.infer<typeof fileSchema>;
 
 export function serializeCommunity(input: {
@@ -93,7 +105,7 @@ export function serializeCommunity(input: {
 }): string {
   const labels = new Map(input.sources.map((source) => [source.id, source.label]));
   const file: CommunityFile = {
-    malo: 1,
+    kom: 1,
     community: {
       name: input.community.name,
       emoji: input.community.emoji,

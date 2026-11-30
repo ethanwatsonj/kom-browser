@@ -23,7 +23,7 @@ import {
   type Item,
   type LanguageModel,
   type SearchProvider,
-} from "@malo/core";
+} from "@kom/core";
 import { randomUUID } from "node:crypto";
 import { net } from "electron";
 import type { Store } from "./db";

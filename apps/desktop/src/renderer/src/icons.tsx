@@ -1,5 +1,5 @@
 import { useId, type ComponentType, SVGProps } from "react";
-import { communityShade, type CommunityColor } from "@malo/core";
+import { communityShade, type CommunityColor } from "@kom/core";
 import {
   Archery,
   Book,

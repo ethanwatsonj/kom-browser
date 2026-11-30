@@ -1,4 +1,4 @@
-import type { CommunityColor } from "@malo/core";
+import type { CommunityColor } from "@kom/core";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { CommunityMark } from "./icons";

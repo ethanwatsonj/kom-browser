@@ -7,8 +7,8 @@ const core = resolve("../../packages/core/src/index.ts");
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin({ exclude: ["@malo/core"] })],
-    resolve: { alias: { "@malo/core": core } },
+    plugins: [externalizeDepsPlugin({ exclude: ["@kom/core"] })],
+    resolve: { alias: { "@kom/core": core } },
   },
   preload: {
     plugins: [externalizeDepsPlugin()],
@@ -25,7 +25,7 @@ export default defineConfig({
     resolve: {
       alias: {
         "@": resolve("src/renderer/src"),
-        "@malo/core": core,
+        "@kom/core": core,
       },
     },
     plugins: [react(), tailwindcss()],
