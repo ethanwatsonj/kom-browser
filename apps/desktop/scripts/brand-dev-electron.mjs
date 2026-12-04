@@ -64,30 +64,41 @@ const electronIcns = path.join(appDir, "Contents/Resources/electron.icns");
 if (existsSync(iconPng) && existsSync(path.dirname(electronIcns))) {
   const work = mkdtempSync(path.join(tmpdir(), "kom-icon-"));
   const iconset = path.join(work, "icon.iconset");
-  mkdirSync(iconset);
-  const sizes = [
-    [16, "icon_16x16.png"],
-    [32, "icon_16x16@2x.png"],
-    [32, "icon_32x32.png"],
-    [64, "icon_32x32@2x.png"],
-    [128, "icon_128x128.png"],
-    [256, "icon_128x128@2x.png"],
-    [256, "icon_256x256.png"],
-    [512, "icon_256x256@2x.png"],
-    [512, "icon_512x512.png"],
-    [1024, "icon_512x512@2x.png"],
-  ];
-  for (const [size, filename] of sizes) {
-    execFileSync("sips", ["-z", String(size), String(size), iconPng, "--out", path.join(iconset, filename)], {
-      stdio: "ignore",
-    });
+  try {
+    mkdirSync(iconset);
+    const sizes = [
+      [16, "icon_16x16.png"],
+      [32, "icon_16x16@2x.png"],
+      [32, "icon_32x32.png"],
+      [64, "icon_32x32@2x.png"],
+      [128, "icon_128x128.png"],
+      [256, "icon_128x128@2x.png"],
+      [256, "icon_256x256.png"],
+      [512, "icon_256x256@2x.png"],
+      [512, "icon_512x512.png"],
+      [1024, "icon_512x512@2x.png"],
+    ];
+    for (const [size, filename] of sizes) {
+      execFileSync("sips", ["-z", String(size), String(size), iconPng, "--out", path.join(iconset, filename)], {
+        stdio: "ignore",
+      });
+    }
+    execFileSync("iconutil", ["-c", "icns", iconset, "-o", electronIcns], { stdio: "ignore" });
+  } catch (error) {
+    // Some macOS setups reject otherwise valid iconsets. Keep branding best-effort
+    // so local dev and postinstall are not blocked by iconutil.
+    console.warn("[brand-dev-electron] Skipping macOS icon branding:", error.message);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
   }
-  execFileSync("iconutil", ["-c", "icns", iconset, "-o", electronIcns], { stdio: "inherit" });
-  rmSync(work, { recursive: true, force: true });
 }
 
 const lsregister =
   "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 if (existsSync(lsregister)) {
-  execFileSync(lsregister, ["-f", appDir], { stdio: "ignore" });
+  try {
+    execFileSync(lsregister, ["-f", appDir], { stdio: "ignore" });
+  } catch (error) {
+    console.warn("[brand-dev-electron] Skipping LaunchServices registration:", error.message);
+  }
 }
