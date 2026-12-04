@@ -105,6 +105,11 @@ CREATE TABLE IF NOT EXISTS layouts (
   pinned_json TEXT NOT NULL DEFAULT '[]',
   order_json TEXT NOT NULL DEFAULT '[]'
 );
+CREATE TABLE IF NOT EXISTS chat_histories (
+  community_id TEXT PRIMARY KEY,
+  turns_json TEXT NOT NULL DEFAULT '[]',
+  updated_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS blocks_community ON blocks(community_id, position);
 CREATE INDEX IF NOT EXISTS items_community ON items(community_id);
 CREATE INDEX IF NOT EXISTS feedback_community ON feedback(community_id);

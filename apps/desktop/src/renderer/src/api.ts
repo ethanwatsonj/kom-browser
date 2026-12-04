@@ -1,5 +1,19 @@
 import type { Block, BlockKind, Community, CommunityColor, CommunityType, PageLayout, PagePreview, Schedule, TasteProfile } from "@kom/core";
-import type { CaptureOffer, CommunityDetail, FeedItem, IdentityResult, ProposedSource, RefreshResult, Settings, TabState } from "./types";
+import type {
+  CaptureOffer,
+  ChatProgress,
+  ChatResult,
+  ChatTurn,
+  CommunityDetail,
+  FeedItem,
+  IdentityResult,
+  PageEditOp,
+  ProposedSource,
+  RefreshResult,
+  Settings,
+  SpeakResult,
+  TabState,
+} from "./types";
 
 type Bridge = {
   state(): Promise<{ communities: Community[]; settings: Settings; feed: { items: FeedItem[]; digest: FeedItem[] } }>;
@@ -20,10 +34,33 @@ type Bridge = {
   acceptSuggestion(id: string): Promise<void>;
   dismissSuggestion(id: string): Promise<void>;
   refresh(id: string): Promise<RefreshResult>;
+  chat(input: {
+    communityId: string;
+    message: string;
+    history: { role: "user" | "assistant"; text: string }[];
+    forceLook?: boolean;
+  }): Promise<ChatResult>;
+  stopChat(communityId: string): Promise<{ ok: boolean }>;
+  chatHistory(communityId: string): Promise<ChatTurn[]>;
+  saveChatHistory(input: { communityId: string; turns: ChatTurn[] }): Promise<ChatTurn[]>;
+  speak(input: { text: string }): Promise<SpeakResult>;
+  applyPageEdit(input: {
+    communityId: string;
+    summary: string;
+    ops: PageEditOp[];
+  }): Promise<{ applied: number; removed: number; edited: number; added: number }>;
   propose(input: unknown): Promise<{ sources: ProposedSource[]; error: string | null }>;
   identity(name: string, hints: string): Promise<IdentityResult>;
   feedback(input: unknown): Promise<void>;
   clearSkips(communityId: string): Promise<void>;
+  addItem(input: {
+    communityId: string;
+    url: string;
+    title: string;
+    summary: string;
+    kind?: string;
+    score?: number;
+  }): Promise<FeedItem>;
   setStatus(id: string, status: string | null): Promise<void>;
   captureAdd(input: unknown): Promise<void>;
   setSetting(key: string, value: string): Promise<Settings>;
@@ -50,6 +87,7 @@ type Bridge = {
   onCapture(callback: (offer: CaptureOffer | null) => void): () => void;
   onProfile(callback: (communityId: string) => void): () => void;
   onFeedItem(callback: (item: FeedItem) => void): () => void;
+  onChatProgress(callback: (progress: ChatProgress) => void): () => void;
   onShortcut(callback: (action: string) => void): () => void;
 };
 
@@ -62,6 +100,10 @@ const previewSettings: Settings = {
   modelName: "",
   appearance: "system",
   homeBackdrop: false,
+  kernelEnabled: false,
+  ttsEnabled: false,
+  ttsVoice: "aura-2-thalia-en",
+  chatConfidence: 3,
   secrets: {},
   version: "preview",
 };
@@ -77,7 +119,19 @@ const emptyPreview: PagePreview = {
   icon: "",
   site: "",
 };
-const emptyRefresh: RefreshResult = { itemsFound: 0, costUsd: 0, errors: [], stopped: false };
+const emptyRefresh: RefreshResult = { itemsFound: 0, costUsd: 0, errors: [], stopped: false, titles: [], considered: [] };
+const emptyChat: ChatResult = {
+  message: "Chat needs the desktop app.",
+  looked: false,
+  itemsFound: 0,
+  costUsd: 0,
+  errors: [],
+  stopped: false,
+  recommendation: null,
+  considered: [],
+  pageEdit: null,
+  thinking: [],
+};
 const emptyIdentity: IdentityResult = { nodes: [], sources: [], error: null };
 const emptyTaste: TasteProfile = { about: "", include: [], exclude: [], examples: [] };
 
@@ -158,10 +212,41 @@ function previewBridge(): Bridge {
     acceptSuggestion: async () => undefined,
     dismissSuggestion: async () => undefined,
     refresh: async () => emptyRefresh,
+    chat: async () => emptyChat,
+    stopChat: async () => ({ ok: false }),
+    chatHistory: async () => [],
+    saveChatHistory: async (input) => (Array.isArray(input.turns) ? input.turns : []),
+    speak: async () => {
+      throw new Error("Voice needs the desktop app.");
+    },
+    applyPageEdit: async () => ({ applied: 0, removed: 0, edited: 0, added: 0 }),
     propose: async () => ({ sources: [], error: null }),
     identity: async () => emptyIdentity,
     feedback: async () => undefined,
     clearSkips: async () => undefined,
+    addItem: async (input) => {
+      const data = record(input);
+      return {
+        id: crypto.randomUUID(),
+        communityId: text(data.communityId),
+        url: text(data.url),
+        title: text(data.title),
+        summary: text(data.summary),
+        kind: (text(data.kind, "article") || "article") as FeedItem["kind"],
+        sourceId: null,
+        foundAt: new Date().toISOString(),
+        score: typeof data.score === "number" ? data.score : 0.72,
+        status: null,
+        eventDate: null,
+        venue: null,
+        price: null,
+        liked: false,
+        communityName: "",
+        communityType: "project",
+        communityEmoji: "✦",
+        communityColor: "neutral",
+      };
+    },
     setStatus: async () => undefined,
     captureAdd: async () => undefined,
     setSetting: async () => previewSettings,
@@ -188,6 +273,7 @@ function previewBridge(): Bridge {
     onCapture: () => off,
     onProfile: () => off,
     onFeedItem: () => off,
+    onChatProgress: () => off,
     onShortcut: () => off,
   };
 }

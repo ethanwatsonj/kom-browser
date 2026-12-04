@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type TransitionEvent } from "react";
-import { bestCaptureMatch, blockKey, canonicalUrl, normalizeAddress, pageOrder, placeFirst, type Community, type CommunityColor } from "@kom/core";
+import {
+  bestCaptureMatch,
+  blockKey,
+  canonicalUrl,
+  HOME_CHAT_ID,
+  normalizeAddress,
+  pageOrder,
+  placeFirst,
+  type Community,
+  type CommunityColor,
+} from "@kom/core";
 import { Globe, Plus, Settings as SettingsIcon, Xmark } from "iconoir-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -8,6 +18,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { kom } from "./api";
 import { BrowserBar } from "./browser-bar";
+import { AgentChat } from "./agent-chat";
 import { CapturePanel } from "./capture-panel";
 import { CommunitySheet } from "./community-sheet";
 import { FeedView } from "./feed-view";
@@ -15,7 +26,7 @@ import { SETTINGS_SECTIONS, SettingsView, type SettingsSection } from "./setting
 import { SetupView } from "./setup-view";
 import { CommunitiesIcon, CommunityIcon } from "./icons";
 import { NewTabPrompt } from "./new-tab";
-import type { CaptureOffer, CommunityView, FeedItem, Settings, TabDropPreview, TabState } from "./types";
+import type { CaptureOffer, FeedItem, Settings, TabDropPreview, TabState } from "./types";
 
 type Screen = "feed" | "settings";
 
@@ -27,15 +38,13 @@ export function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
   const [items, setItems] = useState<FeedItem[]>([]);
-  const [arrivingId, setArrivingId] = useState<string | null>(null);
   const [feedFor, setFeedFor] = useState<string | null | undefined>(undefined);
-  const [digest, setDigest] = useState<FeedItem[]>([]);
   const [tabs, setTabs] = useState<TabState[]>([]);
   const [capture, setCapture] = useState<CaptureOffer | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [matches, setMatches] = useState(0);
   const [detailId, setDetailId] = useState<string | null>(null);
-  const [communityView, setCommunityView] = useState<CommunityView>(readCommunityView);
+  const [chatOpen, setChatOpen] = useState(false);
   const [dragTab, setDragTab] = useState<TabState | null>(null);
   const [heldPreview, setHeldPreview] = useState<TabDropPreview | null>(null);
   const [pageEpoch, setPageEpoch] = useState(0);
@@ -128,7 +137,6 @@ export function App() {
         if (current.some((entry) => entry.id === item.id)) return current;
         return [...current, item];
       });
-      setArrivingId(item.id);
       await new Promise((resolve) => window.setTimeout(resolve, 520));
     }
   }
@@ -157,7 +165,6 @@ export function App() {
     const feed = nextCommunityId ? await kom().feed(nextCommunityId) : state.feed;
     if (ticket !== feedRequest.current) return;
     setItems(feed.items);
-    setDigest(feed.digest);
     setFeedFor(nextCommunityId);
   }, [communityId]);
   reloadRef.current = () => reload();
@@ -168,7 +175,6 @@ export function App() {
 
   useEffect(() => {
     pendingArrivals.current = [];
-    setArrivingId(null);
   }, [communityId]);
 
   useEffect(() => {
@@ -496,17 +502,10 @@ export function App() {
               findOpen={findOpen}
               matches={matches}
               onFindOpen={setFindOpen}
-              view={communityView}
-              showView={screen === "feed" && !pageOpen && !showSpotlight && !creating}
+              chatOpen={chatOpen}
+              showChat={screen === "feed" && !setupMounted}
+              onChatToggle={() => setChatOpen((open) => !open)}
               showControls={!setupMounted}
-              onView={(next) => {
-                setCommunityView(next);
-                try {
-                  localStorage.setItem(COMMUNITY_VIEW_KEY, next);
-                } catch {
-                  // The switch still works if storage is unavailable.
-                }
-              }}
               onNavigate={(address) => {
                 setScreen("feed");
                 closeSetup();
@@ -525,7 +524,7 @@ export function App() {
             />
           </div>
         </div>
-        <div className="relative mr-2 mb-2 flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-lg">
+        <div className="relative mr-2 mb-2 flex min-h-0 min-w-0 flex-1 gap-2 overflow-hidden">
           <div
             inert={setupMounted ? true : undefined}
             data-dissolved={paneDissolved ? "true" : "false"}
@@ -677,37 +676,44 @@ export function App() {
               }}
             />
           ) : (
-            <FeedView
-              community={focus}
-              communities={communities}
-              items={items}
-              digest={digest}
-              onOpen={(item) => void openItem(item)}
-              onOpenUrl={(url) => void openLinked(url)}
-              onChanged={() => void reload()}
-              onRefresh={async () => {
-                if (!focus) return;
-                const result = await kom().refresh(focus.id);
-                toast.success(result.stopped ? "Refresh stopped at the cost cap." : `Found ${result.itemsFound} items.`);
-                if (result.errors[0]) toast.error(result.errors[0]);
-                await settleArrivals();
-                await reload();
-                setArrivingId(null);
-              }}
-              arrivingId={arrivingId}
-              onManage={() => focus && setDetailId(focus.id)}
-              onCreate={openSetup}
-              onOpenCommunity={(id) => void chooseCommunity(id)}
-              itemsReady={feedFor !== undefined && feedFor === (focus?.id ?? null)}
-              view={communityView}
-              dropPreview={acceptsTabDrop ? dropPreview : null}
-              pageEpoch={pageEpoch}
-              acceptsTabDrop={acceptsTabDrop}
-              onPageLoaded={clearHeldPreview}
-            />
+            <>
+              <FeedView
+                community={focus}
+                communities={communities}
+                items={items}
+                onOpen={(item) => void openItem(item)}
+                onOpenUrl={(url) => void openLinked(url)}
+                onChanged={() => void reload()}
+                onManage={() => focus && setDetailId(focus.id)}
+                onCreate={openSetup}
+                onOpenCommunity={(id) => void chooseCommunity(id)}
+                itemsReady={feedFor !== undefined && feedFor === (focus?.id ?? null)}
+                dropPreview={acceptsTabDrop ? dropPreview : null}
+                pageEpoch={pageEpoch}
+                acceptsTabDrop={acceptsTabDrop}
+                onPageLoaded={clearHeldPreview}
+              />
+            </>
           )}
           </main>
           </div>
+          {screen === "feed" && !setupMounted ? (
+            <AgentChat
+              community={focus ?? homeChatCommunity()}
+              open={chatOpen}
+              ttsEnabled={Boolean(settings?.ttsEnabled)}
+              onClose={() => setChatOpen(false)}
+              onOpenUrl={(url) => void openLinked(url)}
+              onLooked={async () => {
+                await settleArrivals();
+                await reload();
+              }}
+              onBoardChanged={async () => {
+                await settleArrivals();
+                await reload();
+              }}
+            />
+          ) : null}
           {setupMounted ? (
             <div
               data-open={setupOpen ? "true" : "false"}
@@ -737,16 +743,6 @@ export function App() {
       />
     </div>
   );
-}
-
-const COMMUNITY_VIEW_KEY = "kom.community-view";
-
-function readCommunityView(): CommunityView {
-  try {
-    return localStorage.getItem(COMMUNITY_VIEW_KEY) === "page" ? "page" : "gallery";
-  } catch {
-    return "gallery";
-  }
 }
 
 function pageKey(url: string): string | null {
@@ -843,6 +839,24 @@ function swallowNextClick() {
   };
   window.addEventListener("click", stop, true);
   window.setTimeout(() => window.removeEventListener("click", stop, true), 0);
+}
+
+function homeChatCommunity(): Community {
+  return {
+    id: HOME_CHAT_ID,
+    name: "My Communities",
+    emoji: "",
+    color: "neutral",
+    type: "project",
+    description: "",
+    taste: { about: "", include: [], exclude: [], examples: [] },
+    schedule: "manual",
+    captureEnabled: false,
+    location: null,
+    profileText: null,
+    lastRunAt: null,
+    createdAt: "",
+  };
 }
 
 function RailButton({

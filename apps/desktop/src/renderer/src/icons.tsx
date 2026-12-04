@@ -109,6 +109,55 @@ export function CommunitiesIcon({ strokeWidth = 1.75, ...props }: SVGProps<SVGSV
   );
 }
 
+/**
+ * The communities dome used as a search loader.
+ * The shell and latitude stay put. Meridians stay pinned to the axis and widen and narrow,
+ * so their sides travel horizontally the way a wireframe globe turns.
+ */
+export function GlobeSpin({ strokeWidth = 1.75, className, ...props }: SVGProps<SVGSVGElement>) {
+  const clipId = useId().replace(/:/g, "");
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="1.5em"
+      height="1.5em"
+      viewBox="0 0 24 24"
+      fill="none"
+      color="currentColor"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={cn("globe-spin", className)}
+      aria-hidden
+      {...props}
+    >
+      <defs>
+        <clipPath id={clipId}>
+          <path d="M2 17.484a10 10.968 0 0 1 20 0Z" />
+        </clipPath>
+      </defs>
+      <g clipPath={`url(#${clipId})`}>
+        <path d="M-.903 12.555h25.806" />
+        {[0, 1, 2].map((index) => (
+          <ellipse
+            key={index}
+            className="globe-spin-line"
+            style={{ animationDelay: `${index * -3}s` }}
+            cx="12"
+            cy="17.484"
+            rx="10"
+            ry="10.968"
+            vectorEffect="non-scaling-stroke"
+          />
+        ))}
+      </g>
+      <path d="M2 17.484a10 10.968 0 0 1 20 0" />
+      <path d="M2 17.484h20" />
+    </svg>
+  );
+}
+
 type CommunityIconChoice = {
   emoji: string;
   label: string;

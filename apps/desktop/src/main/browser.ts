@@ -1,4 +1,12 @@
-import { dialog, type BrowserWindow, type Session, type WebContentsView } from "electron";
+import {
+  dialog,
+  type BrowserWindow,
+  type MediaAccessPermissionRequest,
+  type PermissionRequest,
+  type Session,
+  type WebContents,
+  type WebContentsView,
+} from "electron";
 import { WebContentsView as View } from "electron";
 import { canonicalUrl, isSensitiveUrl, normalizeAddress, previewFromDocument, type PagePreview } from "@kom/core";
 import { randomUUID } from "node:crypto";
@@ -458,19 +466,84 @@ export function shortcut(input: { meta?: boolean; control?: boolean; shift?: boo
   return null;
 }
 
-export async function askPermission(permission: string): Promise<boolean> {
+export async function askPermission(
+  permission: string,
+  contents?: WebContents | null,
+  details?: PermissionRequest | MediaAccessPermissionRequest,
+): Promise<boolean> {
   const quiet = new Set(["clipboard-sanitized-write", "fullscreen", "pointerLock"]);
   // Sites such as X request motion sensors from several frames on every load.
   // A desktop browser has no use for them, and each request was its own dialog.
   const denied = new Set(["sensors", "accelerometer", "gyroscope", "magnetometer", "ambient-light-sensor"]);
   if (denied.has(permission)) return false;
   if (quiet.has(permission)) return true;
+
+  const requestingHost = hostFromUrl(details?.requestingUrl) ?? hostFromUrl(contents?.getURL()) ?? "This site";
+  const topLevelHost = hostFromUrl(contents?.getURL()) ?? "this site";
+  const prompt = permissionPrompt(permission, requestingHost, topLevelHost, details);
+
   const choice = await dialog.showMessageBox({
     type: "question",
-    message: `A site wants permission to use ${permission}.`,
+    message: prompt.message,
+    detail: prompt.detail,
     buttons: ["Block", "Allow"],
     defaultId: 0,
     cancelId: 0,
   });
   return choice.response === 1;
+}
+
+function hostFromUrl(url: string | undefined | null): string | null {
+  if (!url) return null;
+  try {
+    const host = new URL(url).host;
+    return host || null;
+  } catch {
+    return null;
+  }
+}
+
+function permissionPrompt(
+  permission: string,
+  requestingHost: string,
+  topLevelHost: string,
+  details?: PermissionRequest | MediaAccessPermissionRequest,
+): { message: string; detail?: string } {
+  if (permission === "storage-access" || permission === "top-level-storage-access") {
+    return {
+      message: `${requestingHost} wants to use cookies and site data on ${topLevelHost}`,
+      detail:
+        "This will otherwise be blocked by your privacy settings. It helps the content you interacted with work correctly, but may allow tracking.",
+    };
+  }
+
+  if (permission === "media") {
+    const types = "mediaTypes" in (details ?? {}) ? (details as MediaAccessPermissionRequest).mediaTypes ?? [] : [];
+    const camera = types.includes("video");
+    const mic = types.includes("audio");
+    if (camera && mic) return { message: `${requestingHost} wants to use your camera and microphone` };
+    if (camera) return { message: `${requestingHost} wants to use your camera` };
+    if (mic) return { message: `${requestingHost} wants to use your microphone` };
+    return { message: `${requestingHost} wants to use your camera and microphone` };
+  }
+
+  if (permission === "geolocation") return { message: `${requestingHost} wants to use your location` };
+  if (permission === "notifications") return { message: `${requestingHost} wants to send you notifications` };
+  if (permission === "clipboard-read") {
+    return { message: `${requestingHost} wants to see text and images copied to the clipboard` };
+  }
+  if (permission === "display-capture") return { message: `${requestingHost} wants to share your screen` };
+  if (permission === "midi" || permission === "midiSysex") {
+    return { message: `${requestingHost} wants to access MIDI devices` };
+  }
+  if (permission === "idle-detection") return { message: `${requestingHost} wants to know when you're actively using this device` };
+  if (permission === "window-management") return { message: `${requestingHost} wants to manage windows on your screens` };
+  if (permission === "openExternal") return { message: `${requestingHost} wants to open an external application` };
+  if (permission === "fileSystem") return { message: `${requestingHost} wants to access files on your device` };
+  if (permission === "speaker-selection") return { message: `${requestingHost} wants to select an audio output device` };
+  if (permission === "keyboardLock") return { message: `${requestingHost} wants to lock your keyboard` };
+  if (permission === "mediaKeySystem") return { message: `${requestingHost} wants to play protected media` };
+
+  const readable = permission.replace(/-/g, " ");
+  return { message: `${requestingHost} wants to use ${readable}` };
 }

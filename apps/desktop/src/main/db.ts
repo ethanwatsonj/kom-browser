@@ -80,6 +80,9 @@ export class Store {
     this.ensure("model.name", "");
     this.ensure("appearance", "system");
     this.ensure("home.backdrop", "1");
+    this.ensure("chat.tts", "0");
+    this.ensure("chat.tts.voice", "aura-2-thalia-en");
+    this.ensure("chat.confidence", "3");
   }
 
   private ensure(key: string, value: string) {
@@ -145,6 +148,7 @@ export class Store {
     this.db.delete(runsTable).where(eq(runsTable.communityId, id)).run();
     this.db.delete(communitiesTable).where(eq(communitiesTable.id, id)).run();
     this.sqlite.prepare("DELETE FROM layouts WHERE community_id = ?").run(id);
+    this.sqlite.prepare("DELETE FROM chat_histories WHERE community_id = ?").run(id);
   }
 
   layout(communityId: string): { pinned: string[]; order: string[] } | null {
@@ -162,6 +166,28 @@ export class Store {
          ON CONFLICT(community_id) DO UPDATE SET pinned_json = excluded.pinned_json, order_json = excluded.order_json`,
       )
       .run(communityId, JSON.stringify(layout.pinned), JSON.stringify(layout.order));
+  }
+
+  chatHistory(communityId: string): unknown[] {
+    const row = this.sqlite
+      .prepare("SELECT turns_json FROM chat_histories WHERE community_id = ?")
+      .get(communityId) as { turns_json: string } | undefined;
+    if (!row) return [];
+    try {
+      const parsed = JSON.parse(row.turns_json) as unknown;
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  saveChatHistory(communityId: string, turns: unknown[]) {
+    this.sqlite
+      .prepare(
+        `INSERT INTO chat_histories (community_id, turns_json, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(community_id) DO UPDATE SET turns_json = excluded.turns_json, updated_at = excluded.updated_at`,
+      )
+      .run(communityId, JSON.stringify(turns), new Date().toISOString());
   }
 
   blocks(communityId: string): Block[] {
@@ -296,6 +322,15 @@ export class Store {
 
   setItemStatus(id: string, status: JobStatus | null) {
     this.db.update(itemsTable).set({ status }).where(eq(itemsTable.id, id)).run();
+  }
+
+  updateItem(id: string, patch: { title?: string; summary?: string }) {
+    const existing = this.item(id);
+    if (!existing) return null;
+    const title = patch.title !== undefined ? patch.title.slice(0, 300) : existing.title;
+    const summary = patch.summary !== undefined ? patch.summary.slice(0, 2000) : existing.summary;
+    this.db.update(itemsTable).set({ title, summary }).where(eq(itemsTable.id, id)).run();
+    return { ...existing, title, summary };
   }
 
   feedback(communityId?: string): Feedback[] {

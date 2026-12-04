@@ -14,7 +14,7 @@
 
 /*
  * 10-step neutral, numbered like Geist (100–1000).
- * Window background is hsl 95. 100 fill (hsl 98), 200 hover (hsl 95), 300 active (hsl 92), 400 border (hsl 89),
+ * Window background is hsl 97. 100 fill (hsl 98), 200 hover (hsl 95), 300 active (hsl 92), 400 border (hsl 89),
  * 500 hover border, 600 active border, 700 solid, 800 solid hover, 900 secondary text, 1000 primary text (hsl 15).
  */
 :root,
@@ -30,7 +30,7 @@
   --neutral-800: oklch(0.38 0 0);
   --neutral-900: oklch(0.32 0 0);
   --neutral-1000: hsl(0 0% 15%);
-  --background: hsl(0 0% 95%);
+  --background: hsl(0 0% 97%);
   --foreground: var(--neutral-1000);
   --card: #fff;
   --card-foreground: var(--neutral-1000);
@@ -49,6 +49,14 @@
   --input: var(--neutral-400);
   --ring: var(--neutral-700);
   --radius: 0.7rem;
+  --status-ok-fg: oklch(0.38 0.08 150);
+  --status-ok-bg: oklch(0.94 0.03 150);
+  --status-ok-dot: oklch(0.52 0.12 150);
+  --status-ok-border: color-mix(in oklab, oklch(0.52 0.12 150) 42%, var(--border));
+  --status-ok-surface: color-mix(in oklab, oklch(0.94 0.03 150) 55%, #fff);
+  --status-off-fg: var(--neutral-700);
+  --status-off-bg: var(--neutral-200);
+  --status-off-dot: var(--neutral-500);
 }
 
 /*
@@ -160,7 +168,7 @@
   --neutral-800: oklch(0.38 0 0);
   --neutral-900: oklch(0.32 0 0);
   --neutral-1000: hsl(0 0% 15%);
-  --background: hsl(0 0% 95%);
+  --background: hsl(0 0% 97%);
   --foreground: var(--neutral-1000);
   --card: #fff;
   --card-foreground: var(--neutral-1000);
@@ -178,6 +186,14 @@
   --border: var(--neutral-400);
   --input: var(--neutral-400);
   --ring: var(--neutral-700);
+  --status-ok-fg: oklch(0.38 0.08 150);
+  --status-ok-bg: oklch(0.94 0.03 150);
+  --status-ok-dot: oklch(0.52 0.12 150);
+  --status-ok-border: color-mix(in oklab, oklch(0.52 0.12 150) 42%, var(--border));
+  --status-ok-surface: color-mix(in oklab, oklch(0.94 0.03 150) 55%, #fff);
+  --status-off-fg: var(--neutral-700);
+  --status-off-bg: var(--neutral-200);
+  --status-off-dot: var(--neutral-500);
 }
 
 .community-page.home-backdrop {
@@ -220,6 +236,14 @@
   --border: var(--neutral-400);
   --input: var(--neutral-400);
   --ring: var(--neutral-600);
+  --status-ok-fg: oklch(0.82 0.06 150);
+  --status-ok-bg: color-mix(in oklab, oklch(0.32 0.05 150) 58%, var(--neutral-100));
+  --status-ok-dot: oklch(0.72 0.1 150);
+  --status-ok-border: color-mix(in oklab, oklch(0.62 0.1 150) 40%, var(--border));
+  --status-ok-surface: color-mix(in oklab, oklch(0.28 0.04 150) 48%, var(--neutral-100));
+  --status-off-fg: var(--neutral-700);
+  --status-off-bg: var(--neutral-200);
+  --status-off-dot: var(--neutral-500);
 }
 
 @theme inline {
@@ -349,56 +373,97 @@ body {
   }
 }
 
-/* Five pixel squares circling, with a step that travels around the ring. */
-.news-dance {
-  --news-orbit: 3.2s;
-  --news-leap: 1.15s;
-  position: relative;
-  display: inline-block;
-  width: 1rem;
-  height: 1rem;
-  flex: none;
+/* Soft highlight sweeping across thinking labels (Cursor-style text shimmer). */
+.text-shimmer {
+  background-image: linear-gradient(
+    100deg,
+    var(--neutral-600) 0%,
+    var(--neutral-600) 36%,
+    var(--neutral-400) 48%,
+    #fff 50%,
+    var(--neutral-400) 52%,
+    var(--neutral-600) 64%,
+    var(--neutral-600) 100%
+  );
+  background-size: 220% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: text-shimmer 1.6s linear infinite;
 }
 
-.news-dance-arm,
-.news-dance-slot,
-.news-dance-dot {
-  position: absolute;
+@keyframes text-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
 }
 
-.news-dance-arm:nth-child(1) {
-  --i: 0;
-}
-.news-dance-arm:nth-child(2) {
-  --i: 1;
-}
-.news-dance-arm:nth-child(3) {
-  --i: 2;
-}
-.news-dance-arm:nth-child(4) {
-  --i: 3;
-}
-.news-dance-arm:nth-child(5) {
-  --i: 4;
+/* Meridians stay on the dome's axis. Width follows a sine, so each curve's sides travel horizontally. */
+.globe-spin-line {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: globe-spin 9s linear infinite;
 }
 
-.news-dance-arm {
-  inset: 0;
-  transform: rotate(calc(var(--i) * 72deg));
+@keyframes globe-spin {
+  0%,
+  100% {
+    transform: scaleX(0.06);
+  }
+  10% {
+    transform: scaleX(0.34);
+  }
+  20% {
+    transform: scaleX(0.58);
+  }
+  30% {
+    transform: scaleX(0.77);
+  }
+  40% {
+    transform: scaleX(0.89);
+  }
+  50% {
+    transform: scaleX(0.94);
+  }
+  60% {
+    transform: scaleX(0.89);
+  }
+  70% {
+    transform: scaleX(0.77);
+  }
+  80% {
+    transform: scaleX(0.58);
+  }
+  90% {
+    transform: scaleX(0.34);
+  }
 }
 
-.news-dance-slot {
-  top: 2px;
-  left: 50%;
-  width: 2px;
-  height: 2px;
-  margin-left: -1px;
-}
+@media (prefers-reduced-motion: reduce) {
+  .text-shimmer {
+    animation: none;
+    background: none;
+    color: var(--neutral-600);
+    -webkit-text-fill-color: var(--neutral-600);
+  }
 
-.news-dance-dot {
-  inset: 0;
-  background: currentColor;
-  transform: rotate(calc(var(--i) * -72deg));
+  .globe-spin-line {
+    animation: none;
+  }
+
+  .globe-spin-line:nth-of-type(1) {
+    transform: scaleX(0.22);
+  }
+  .globe-spin-line:nth-of-type(2) {
+    transform: scaleX(0.55);
+  }
+  .globe-spin-line:nth-of-type(3) {
+    transform: scaleX(0.84);
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -456,33 +521,6 @@ body {
       filter 280ms cubic-bezier(0.16, 1, 0.3, 1),
       transform 440ms cubic-bezier(0.16, 1, 0.3, 1);
   }
-
-  .news-dance-arm {
-    animation: news-dance-orbit var(--news-orbit) linear infinite;
-    animation-delay: calc(var(--i) * var(--news-orbit) / -5);
-  }
-
-  .news-dance-dot {
-    animation: news-dance-level var(--news-orbit) linear infinite;
-    animation-delay: calc(var(--i) * var(--news-orbit) / -5);
-  }
-
-  .news-dance-slot {
-    animation: news-dance-leap var(--news-leap) cubic-bezier(0.33, 0, 0.2, 1) infinite;
-    animation-delay: calc(var(--i) * var(--news-leap) / -5);
-  }
-}
-
-@keyframes news-dance-orbit {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes news-dance-level {
-  to {
-    transform: rotate(-360deg);
-  }
 }
 
 /* Packed columns. */
@@ -492,7 +530,7 @@ body {
 }
 
 .gallery-board {
-  columns: 2;
+  columns: 1;
   column-gap: 0.75rem;
   padding-top: 0.75rem;
 }
@@ -505,39 +543,125 @@ body {
   vertical-align: top;
 }
 
+/* Link rows stay full-bleed; photos/notes keep packing into columns. */
+.gallery-board > .gallery-row {
+  column-span: all;
+}
+
 /* Community pages stay light, so transparent images keep a white well. */
 .community-page .gallery-board img {
   background-color: #fff;
 }
 
-@container gallery (min-width: 44rem) {
+@container gallery (min-width: 1000px) {
   .gallery-board {
-    columns: 3;
+    columns: 2;
   }
 }
 
 /* Pane width at a 1440px window is about 71rem, after the rail and tab list. */
 @container gallery (min-width: 75rem) {
   .gallery-board {
-    columns: 4;
+    columns: 3;
   }
 }
 
 @container gallery (min-width: 96rem) {
   .gallery-board {
-    columns: 5;
+    columns: 4;
   }
 }
 
-@keyframes news-dance-leap {
-  0%,
-  100% {
-    transform: translateY(2px);
-    opacity: 0.5;
-  }
+/* Connection cards in Settings (Grabbit-style status). */
+.settings-connection {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.875rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
 
-  30% {
-    transform: translateY(-1px);
-    opacity: 1;
-  }
+.settings-connection.is-disconnected {
+  border-style: dashed;
+  background: var(--background);
+}
+
+.settings-connection.is-connected {
+  border-color: var(--status-ok-border);
+  background: var(--status-ok-surface);
+}
+
+.settings-connection-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.settings-connection-title {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+.settings-connection-title > span:first-child {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.settings-connection-title > span:last-child {
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--muted-foreground);
+}
+
+.settings-status {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.3125rem;
+  padding: 0.1875rem 0.5rem 0.1875rem 0.375rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.settings-status svg {
+  flex-shrink: 0;
+}
+
+.settings-status__dot {
+  width: 0.4375rem;
+  height: 0.4375rem;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+
+.settings-status.is-ok {
+  color: var(--status-ok-fg);
+  background: var(--status-ok-bg);
+}
+
+.settings-status.is-ok .settings-status__dot {
+  background: var(--status-ok-dot);
+}
+
+.settings-status.is-off {
+  color: var(--status-off-fg);
+  background: var(--status-off-bg);
+}
+
+.settings-status.is-off .settings-status__dot {
+  background: var(--status-off-dot);
 }

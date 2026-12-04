@@ -23,8 +23,12 @@ import {
   offThePage,
   parseCommunityFile,
   readPagePreview,
+  type PageEditProposal,
   type PagePreview,
   rankItems,
+  HOME_CHAT_ID,
+  isHomeChatId,
+  resolveConfidenceLevel,
   serializeCommunity,
   tierFor,
   toIcs,
@@ -38,13 +42,23 @@ import {
   type SourceKind,
   type TasteProfile,
 } from "@kom/core";
-import { identityFor, proposeFor, refreshCommunity, writeProfileFor } from "./agent-run";
+import {
+  applyPageEdit,
+  chatCommunity,
+  chatHome,
+  identityFor,
+  proposeFor,
+  refreshCommunity,
+  writeProfileFor,
+} from "./agent-run";
 import { Browser, askPermission } from "./browser";
 import { Store } from "./db";
 import { isSecretName, secretStatus, setSecret } from "./secrets";
+import { loadDotEnv, resolveTtsVoice, speakText } from "./tts";
 import { parseWindowPlacement, windowFrame, windowMin, type WindowPlacement } from "./window-state";
 
 const running = new Set<string>();
+const chatAbort = new Map<string, AbortController>();
 const profileTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const profileSeen = new Map<string, string>();
 let profileChain = Promise.resolve();
@@ -347,8 +361,8 @@ function browserSessions() {
   const persist = session.fromPartition("persist:kom");
   const priv = session.fromPartition("kom-private");
   for (const ses of [persist, priv]) {
-    ses.setPermissionRequestHandler((_contents, permission, callback) => {
-      void askPermission(permission).then(callback);
+    ses.setPermissionRequestHandler((contents, permission, callback, details) => {
+      void askPermission(permission, contents, details).then(callback);
     });
     ses.on("will-download", (_event, item) => {
       const filename = path.basename(item.getFilename() || "download");
@@ -476,6 +490,12 @@ function requireCommunity(id: string): Community {
   return community;
 }
 
+function requireChatScope(id: string): string {
+  if (isHomeChatId(id)) return HOME_CHAT_ID;
+  requireCommunity(id);
+  return id;
+}
+
 function asTaste(value: unknown): TasteProfile {
   const record = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
   const list = (entry: unknown) => (Array.isArray(entry) ? entry.filter((item): item is string => typeof item === "string") : []);
@@ -497,6 +517,7 @@ app.setName("Kom");
 app.userAgentFallback = app.userAgentFallback.replace(/\sElectron\/\S+/, "");
 
 app.whenReady().then(() => {
+  loadDotEnv();
   mkdirSync(app.getPath("userData"), { recursive: true });
   adoptLegacyLibrary();
   mkdirSync(mediaRoot(), { recursive: true });
@@ -730,6 +751,15 @@ function registerIpc() {
     );
     return layout;
   });
+  ipcMain.handle("chat:history:get", (_event, communityId: string) => {
+    return store.chatHistory(requireChatScope(communityId));
+  });
+  ipcMain.handle("chat:history:save", (_event, input: { communityId?: string; turns?: unknown }) => {
+    const communityId = requireChatScope(String(input.communityId ?? ""));
+    const turns = Array.isArray(input.turns) ? input.turns.slice(-100) : [];
+    store.saveChatHistory(communityId, turns);
+    return turns;
+  });
   ipcMain.handle("block:preview", (_event, url: string) => previewFor(String(url ?? "")));
   ipcMain.handle("block:pickImage", async () => {
     const choice = await dialog.showOpenDialog(frontWindow(), {
@@ -767,13 +797,15 @@ function registerIpc() {
     const suggestion = store.suggestion(id);
     if (!suggestion) return;
     const url = canonicalUrl(suggestion.url) ?? suggestion.url;
+    const github = url.match(/github\.com\/([\w.-]+\/[\w.-]+)/)?.[1];
+    const kind: SourceKind = github ? "github" : /feed|rss|atom/i.test(url) ? "rss" : "jsonld";
     store.saveSource({
       id: randomUUID(),
       communityId: suggestion.communityId,
-      kind: /feed|rss|atom/i.test(url) ? "rss" : "jsonld",
-      tier: /feed|rss|atom/i.test(url) ? 1 : 2,
+      kind,
+      tier: tierFor(kind),
       label: suggestion.label,
-      config: { url },
+      config: github ? { repo: github, url } : { url },
       health: "working",
       confirmed: true,
       lastError: null,
@@ -783,7 +815,9 @@ function registerIpc() {
   ipcMain.handle("suggestion:dismiss", (_event, id: string) => store.deleteSuggestion(id));
   ipcMain.handle("agent:refresh", async (event, id: string) => {
     const community = requireCommunity(id);
-    if (running.has(id)) return { itemsFound: 0, costUsd: 0, errors: ["A refresh is already running."], stopped: false };
+    if (running.has(id)) {
+      return { itemsFound: 0, costUsd: 0, errors: ["A refresh is already running."], stopped: false, titles: [], considered: [] };
+    }
     running.add(id);
     try {
       return await refreshCommunity(store, community, (item) => {
@@ -802,6 +836,85 @@ function registerIpc() {
       running.delete(id);
     }
   });
+  ipcMain.handle(
+    "agent:chat",
+    async (
+      event,
+      input: { communityId?: string; message?: string; history?: { role?: string; text?: string }[]; forceLook?: boolean },
+    ) => {
+      const scopeId = requireChatScope(String(input.communityId ?? ""));
+      if (running.has(scopeId)) {
+        return {
+          message: isHomeChatId(scopeId) ? "Chat is already running." : "A look is already running for this space.",
+          looked: false,
+          itemsFound: 0,
+          costUsd: 0,
+          errors: [isHomeChatId(scopeId) ? "Chat is already running." : "A look is already running for this space."],
+          stopped: false,
+          recommendation: null,
+          considered: [],
+          pageEdit: null,
+          thinking: [],
+        };
+      }
+      const controller = new AbortController();
+      running.add(scopeId);
+      chatAbort.set(scopeId, controller);
+      try {
+        const history = Array.isArray(input.history)
+          ? input.history.flatMap((turn): { role: "user" | "assistant"; text: string }[] => {
+              const role = turn.role === "assistant" || turn.role === "user" ? turn.role : null;
+              const text = typeof turn.text === "string" ? turn.text.trim() : "";
+              return role && text ? [{ role, text }] : [];
+            })
+          : [];
+        const message = typeof input.message === "string" ? input.message : "";
+        const onProgress = (step: string) => {
+          const win = BrowserWindow.fromWebContents(event.sender);
+          if (!win || win.isDestroyed()) return;
+          win.webContents.send("chat:progress", { communityId: scopeId, step });
+        };
+        if (isHomeChatId(scopeId)) {
+          return await chatHome(store, { message, history }, onProgress, controller.signal);
+        }
+        return await chatCommunity(
+          store,
+          requireCommunity(scopeId),
+          {
+            message,
+            history,
+            forceLook: input.forceLook === true,
+          },
+          onProgress,
+          controller.signal,
+        );
+      } finally {
+        chatAbort.delete(scopeId);
+        running.delete(scopeId);
+      }
+    },
+  );
+  ipcMain.handle("agent:chat:stop", (_event, communityId: string) => {
+    const scopeId = requireChatScope(String(communityId ?? ""));
+    const controller = chatAbort.get(scopeId);
+    if (!controller) return { ok: false };
+    controller.abort();
+    return { ok: true };
+  });
+  ipcMain.handle(
+    "page:applyEdit",
+    (_event, input: { communityId?: string; summary?: string; ops?: PageEditProposal["ops"] }) => {
+      const community = requireCommunity(String(input.communityId ?? ""));
+      const ops = Array.isArray(input.ops) ? input.ops : [];
+      if (ops.length === 0) return { applied: 0, removed: 0, edited: 0, added: 0 };
+      return applyPageEdit(
+        store,
+        community,
+        { summary: typeof input.summary === "string" ? input.summary : "", ops },
+        { onForgetMedia: forgetMedia, onProfile: scheduleProfile },
+      );
+    },
+  );
   ipcMain.handle("agent:propose", async (_event, input: Record<string, unknown>) => {
     const draft = draftCommunity(input);
     return proposeFor(store, draft);
@@ -828,6 +941,59 @@ function registerIpc() {
   ipcMain.handle("item:status", (_event, input: { id: string; status: JobStatus | null }) => {
     store.setItemStatus(input.id, input.status);
   });
+  ipcMain.handle(
+    "item:add",
+    (
+      event,
+      input: { communityId?: string; url?: string; title?: string; summary?: string; kind?: string; score?: number },
+    ) => {
+      const community = requireCommunity(String(input.communityId ?? ""));
+      const url = canonicalUrl(String(input.url ?? ""));
+      if (!url) throw new Error("That link is not a page Kom can save.");
+      if (store.items(community.id).some((item) => item.url === url)) {
+        throw new Error("That page is already on the board.");
+      }
+      const allowed = kindsFor(community.type) as readonly string[];
+      const kind = (allowed.includes(String(input.kind ?? "")) ? String(input.kind) : allowed[0] ?? "article") as ItemKind;
+      const score = typeof input.score === "number" && Number.isFinite(input.score) ? Math.min(1, Math.max(0, input.score)) : 0.72;
+      const item = {
+        id: randomUUID(),
+        communityId: community.id,
+        url,
+        title: String(input.title ?? "").trim() || url,
+        summary: String(input.summary ?? "").trim(),
+        kind,
+        sourceId: null,
+        foundAt: new Date().toISOString(),
+        score,
+        status: null,
+        eventDate: null,
+        venue: null,
+        price: null,
+      };
+      store.insertItem(item);
+      store.addFeedback({
+        id: randomUUID(),
+        communityId: community.id,
+        itemId: item.id,
+        url,
+        signal: "save",
+        dwellMs: null,
+        createdAt: new Date().toISOString(),
+      });
+      const payload = {
+        ...item,
+        liked: true,
+        communityName: community.name,
+        communityType: community.type,
+        communityEmoji: community.emoji,
+        communityColor: community.color,
+      };
+      const win = BrowserWindow.fromWebContents(event.sender);
+      if (win && !win.isDestroyed()) win.webContents.send("feed:item", payload);
+      return payload;
+    },
+  );
   ipcMain.handle("capture:add", (_event, input: { communityId: string; url: string; title: string; summary: string }) => {
     const community = requireCommunity(input.communityId);
     const allowed = captureAllowed({ url: input.url, captureEnabled: community.captureEnabled, privateWindow: false });
@@ -861,14 +1027,53 @@ function registerIpc() {
     });
   });
   ipcMain.handle("settings:set", (_event, input: { key: string; value: string }) => {
-    const allowed = new Set(["cost.perRunUsd", "cost.monthlyUsd", "location", "model.provider", "model.name", "appearance", "home.backdrop"]);
+    const allowed = new Set([
+      "cost.perRunUsd",
+      "cost.monthlyUsd",
+      "location",
+      "model.provider",
+      "model.name",
+      "appearance",
+      "home.backdrop",
+      "kernel.enabled",
+      "chat.tts",
+      "chat.tts.voice",
+      "chat.confidence",
+    ]);
     if (!allowed.has(input.key)) throw new Error("Unknown setting.");
     if (input.key === "appearance" && input.value !== "light" && input.value !== "dark" && input.value !== "system") {
       throw new Error("Unknown appearance.");
     }
+    if (input.key === "kernel.enabled" && input.value !== "0" && input.value !== "1") {
+      throw new Error("Unknown kernel setting.");
+    }
+    if (input.key === "chat.tts" && input.value !== "0" && input.value !== "1") {
+      throw new Error("Unknown chat voice setting.");
+    }
+    if (input.key === "chat.tts.voice") {
+      store.setSetting(input.key, resolveTtsVoice(input.value));
+      return settingsView();
+    }
+    if (input.key === "chat.confidence") {
+      store.setSetting(input.key, String(resolveConfidenceLevel(input.value)));
+      return settingsView();
+    }
+    if (
+      input.key === "model.provider"
+      && input.value !== "anthropic"
+      && input.value !== "openai"
+      && input.value !== "google"
+      && input.value !== "openrouter"
+    ) {
+      throw new Error("Unknown model provider.");
+    }
     store.setSetting(input.key, input.value);
     if (input.key === "appearance") applyStoredAppearance();
     return settingsView();
+  });
+  ipcMain.handle("tts:speak", async (_event, input: { text?: string }) => {
+    const text = typeof input?.text === "string" ? input.text : "";
+    return speakText(text, store.setting("chat.tts.voice"));
   });
   ipcMain.handle("secrets:set", (_event, input: { name: string; value: string }) => {
     if (!isSecretName(input.name)) throw new Error("Unknown key.");
@@ -1021,6 +1226,10 @@ function settingsView() {
     modelName: store.setting("model.name"),
     appearance: storedAppearance(),
     homeBackdrop: store.setting("home.backdrop") === "1",
+    kernelEnabled: store.setting("kernel.enabled") === "1",
+    ttsEnabled: store.setting("chat.tts") === "1",
+    ttsVoice: resolveTtsVoice(store.setting("chat.tts.voice")),
+    chatConfidence: resolveConfidenceLevel(store.setting("chat.confidence")),
     secrets: secretStatus(),
     version: app.getVersion(),
   };

@@ -9,10 +9,19 @@ export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin({ exclude: ["@kom/core"] })],
     resolve: { alias: { "@kom/core": core } },
+    build: {
+      watch: {
+        // Coalesce bursty multi-file edits (agents, formatters) into one rebuild/relaunch.
+        buildDelay: 1500,
+      },
+    },
   },
   preload: {
     plugins: [externalizeDepsPlugin()],
     build: {
+      watch: {
+        buildDelay: 1500,
+      },
       rollupOptions: {
         output: {
           format: "cjs",

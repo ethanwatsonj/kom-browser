@@ -163,16 +163,22 @@ export type SearchHit = {
   snippet: string;
 };
 
+export type SearchOutcome = {
+  hits: SearchHit[];
+  note?: string;
+};
+
 export type SearchProvider = {
   id: string;
-  search(query: string, limit: number): Promise<SearchHit[]>;
-  findSimilar?(url: string, limit: number): Promise<SearchHit[]>;
+  search(query: string, limit: number): Promise<SearchOutcome>;
+  findSimilar?(url: string, limit: number): Promise<SearchOutcome>;
 };
 
 export type ModelRequest = {
   system: string;
   user: string;
   maxTokens?: number;
+  signal?: AbortSignal;
 };
 
 export type ModelResponse = {

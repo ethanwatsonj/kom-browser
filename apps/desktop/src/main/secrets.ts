@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { decryptChromiumSafeStorage } from "./chromium-safe-storage";
 
-const NAMES = ["anthropic", "openai", "google"] as const;
+const NAMES = ["anthropic", "openai", "google", "openrouter", "kernel"] as const;
 export type SecretName = (typeof NAMES)[number];
 
 export function isSecretName(value: string): value is SecretName {
@@ -32,6 +32,8 @@ export function secretStatus(): Record<SecretName, boolean> {
     anthropic: Boolean(getSecret("anthropic")),
     openai: Boolean(getSecret("openai")),
     google: Boolean(getSecret("google")),
+    openrouter: Boolean(getSecret("openrouter")),
+    kernel: Boolean(getSecret("kernel")),
   };
 }
 

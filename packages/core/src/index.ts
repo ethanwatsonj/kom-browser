@@ -1,5 +1,58 @@
-export { cuesFromPage, sweepCommunity, sweepSources, readSource, proposeSources, proposeIdentity, writeCommunityProfile, discoverFeed } from "./agent.ts";
-export type { PageCue, ProposedSource, ScoredCandidate, SweepResult, ReadContext, SourceUpdate } from "./agent.ts";
+export {
+  cuesFromPage,
+  expandJobBoardUrls,
+  fallbackLookMessage,
+  isJobBoardIndexUrl,
+  jobBoardFromUrl,
+  looksLikeLookIntent,
+  looksLikePageEditIntent,
+  planChatTurn,
+  projectListingQueries,
+  replyAfterLook,
+  sweepCommunity,
+  sweepSources,
+  readSource,
+  proposeSources,
+  proposeIdentity,
+  writeCommunityProfile,
+  discoverFeed,
+} from "./agent.ts";
+export type {
+  ChatPlan,
+  ConsideredCandidate,
+  LookReply,
+  PageCue,
+  ProposedSource,
+  ScoredCandidate,
+  SweepResult,
+  ReadContext,
+  SourceUpdate,
+} from "./agent.ts";
+export type { ChatHistoryTurn } from "./prompts.ts";
+export { HOME_CHAT_ID, homeChatPrompt, isHomeChatId } from "./prompts.ts";
+export {
+  PAGE_EDIT_OP_LIMIT,
+  extractPageFilterPhrase,
+  formatPageInventory,
+  pageEditFromCompactFilter,
+  pageEditFromTitleFilter,
+  pageEditLabels,
+  pageInventoryFrom,
+  parseCompactPageEditFilter,
+  parsePageEditProposal,
+  validatePageEdit,
+} from "./page-edit.ts";
+export type {
+  CompactPageEditFilter,
+  PageEditAddBlockOp,
+  PageEditAddItemOp,
+  PageEditEditBlockOp,
+  PageEditEditItemOp,
+  PageEditOp,
+  PageEditProposal,
+  PageEditRemoveOp,
+  PageInventoryEntry,
+} from "./page-edit.ts";
 export {
   PIN_LIMIT,
   blockKey,
@@ -19,6 +72,15 @@ export type { BlockFields, PageLayout } from "./blocks.ts";
 export { canonicalUrl, dedupeCandidates, hostnameOf, normalizeAddress } from "./canonical.ts";
 export { COMMUNITY_COLORS, communityColor, communityShade, isCommunityColor, randomCommunityColor, resolveCommunityColor } from "./colors.ts";
 export type { CommunityColor } from "./colors.ts";
+export {
+  CONFIDENCE_LEVELS,
+  CONFIDENCE_OPTIONS,
+  DEFAULT_CONFIDENCE_LEVEL,
+  minScoreForConfidence,
+  resolveConfidenceLevel,
+  scoreToConfidence,
+} from "./confidence.ts";
+export type { ConfidenceLevel } from "./confidence.ts";
 export { captureAllowed, isAutomationBlocked, isSensitiveUrl } from "./privacy.ts";
 export { bestCaptureMatch } from "./capture.ts";
 export { serializeCommunity, parseCommunityFile, tasteText } from "./community-file.ts";
@@ -39,11 +101,28 @@ export {
   parseSongkick,
   parseTicketmaster,
 } from "./parse-structured.ts";
-export { createAnthropic, createGoogle, createOpenAI, defaultRates } from "./providers.ts";
+export {
+  createAnthropic,
+  createGoogle,
+  createOpenAI,
+  createOpenRouter,
+  defaultRates,
+  providerErrorMessage,
+} from "./providers.ts";
 export { applyCommunityProfile, communityProfile, plainProfile } from "./profile.ts";
 export { previewFromDocument, previewFromHtml, readPagePreview } from "./page-preview.ts";
 export type { PagePreview } from "./page-preview.ts";
-export { modelWebSearch, parseSearchHits } from "./web-search.ts";
+export {
+  emptySearchNote,
+  htmlSearchQuery,
+  modelWebSearch,
+  parseSearchHits,
+  preferAtsHits,
+  searchGuidance,
+  searchPrompt,
+  similarSearchQuery,
+  tavilyApiHits,
+} from "./web-search.ts";
 export type { WebSearchResult } from "./web-search.ts";
 export { MIGRATION_SQL } from "./sql.ts";
 export {
@@ -58,7 +137,25 @@ export {
   sourcesTable,
   suggestionsTable,
 } from "./schema.ts";
-export { displayScore, embed, heuristicScore, isDue, jobMatchScore, offThePage, rankItems, upcomingEvents } from "./taste.ts";
+export {
+  applyJobBoardScoreFloor,
+  applyRelevanceScoreFloor,
+  applyRoleMismatchCap,
+  displayScore,
+  embed,
+  fundingListiclePenalty,
+  heuristicScore,
+  isDue,
+  isPublicJobBoardUrl,
+  jobMatchScore,
+  looksLikeJobListing,
+  matchesCommunityRole,
+  offThePage,
+  rankItems,
+  roleTokensFromCommunity,
+  shouldEnforceCommunityRole,
+  upcomingEvents,
+} from "./taste.ts";
 export { TEMPLATES, isBakedSource, isTemplateCommunityName, templateById } from "./templates.ts";
 export type { CommunityTemplate } from "./templates.ts";
 export { clip } from "./text.ts";
@@ -95,6 +192,7 @@ export type {
   RunRecord,
   Schedule,
   SearchHit,
+  SearchOutcome,
   SearchProvider,
   Source,
   SourceKind,

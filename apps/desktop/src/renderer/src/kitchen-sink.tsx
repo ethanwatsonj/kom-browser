@@ -133,6 +133,26 @@ export function KitchenSink() {
             <Plus />
           </Button>
         </Row>
+        <Row label="With input">
+          <div className="flex items-end gap-2">
+            <Input size="sm" placeholder="Small" className="w-40" />
+            <Button size="icon-sm" aria-label="Add">
+              <Plus />
+            </Button>
+          </div>
+          <div className="flex items-end gap-2">
+            <Input placeholder="Default" className="w-40" />
+            <Button size="icon" aria-label="Add">
+              <Plus />
+            </Button>
+          </div>
+          <div className="flex items-end gap-2">
+            <Input size="lg" placeholder="Large" className="w-40" />
+            <Button size="icon-lg" aria-label="Add">
+              <Plus />
+            </Button>
+          </div>
+        </Row>
       </Section>
 
       <Section title="Badge">
@@ -155,7 +175,7 @@ export function KitchenSink() {
           </Field>
           <Field>
             <FieldLabel htmlFor="sink-note">Note</FieldLabel>
-            <Textarea id="sink-note" placeholder="A short description" />
+            <Textarea id="sink-note" rows={3} placeholder="A short description" />
           </Field>
           <Field data-invalid="true">
             <FieldLabel htmlFor="sink-invalid">Invalid</FieldLabel>
@@ -247,7 +267,7 @@ export function KitchenSink() {
           <Alert>
             <InfoCircle />
             <AlertTitle>Keys stay on this Mac</AlertTitle>
-            <AlertDescription>Anthropic, ChatGPT, and Google keys are stored in the Keychain.</AlertDescription>
+            <AlertDescription>Anthropic, ChatGPT, Google, and OpenRouter keys are stored in the Keychain.</AlertDescription>
           </Alert>
           <Alert variant="destructive">
             <WarningTriangle />

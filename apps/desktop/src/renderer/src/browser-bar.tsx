@@ -1,12 +1,12 @@
 import { useEffect, useState, type RefObject } from "react";
-import { List, NavArrowLeft, NavArrowRight, Refresh, ViewGrid } from "iconoir-react";
+import { ChatBubbleEmpty, NavArrowLeft, NavArrowRight, Refresh } from "iconoir-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { CaptureIcon } from "./icons";
 import { kom } from "./api";
-import type { CommunityView, TabState } from "./types";
+import type { TabState } from "./types";
 
 const noDrag = "[-webkit-app-region:no-drag]";
 
@@ -21,10 +21,10 @@ export function BrowserBar({
   onNavigate,
   onShowPage,
   onAddBlock,
-  view,
-  showView,
+  chatOpen = false,
+  showChat = false,
+  onChatToggle,
   showControls = true,
-  onView,
 }: {
   tab: TabState | null;
   address: string;
@@ -36,10 +36,10 @@ export function BrowserBar({
   onNavigate: (address: string) => void;
   onShowPage: () => void;
   onAddBlock: () => void;
-  view: CommunityView;
-  showView: boolean;
+  chatOpen?: boolean;
+  showChat?: boolean;
+  onChatToggle?: () => void;
   showControls?: boolean;
-  onView: (view: CommunityView) => void;
 }) {
   const [focused, setFocused] = useState(false);
   const [draft, setDraft] = useState(address);
@@ -117,7 +117,8 @@ export function BrowserBar({
                 aria-label="Address"
                 placeholder="Search or enter address"
                 spellCheck={false}
-                className={cn("h-7 rounded-full border-foreground/10 bg-muted px-3 text-sm shadow-none focus-visible:border-ring", noDrag)}
+                size="sm"
+                className={cn("rounded-full border-foreground/10 bg-muted px-3 shadow-none focus-visible:border-ring", noDrag)}
                 onFocus={() => setFocused(true)}
                 onBlur={() => {
                   setFocused(false);
@@ -145,11 +146,29 @@ export function BrowserBar({
                 Add as block
               </TooltipContent>
             </Tooltip>
-            {showView ? <ViewSwitch view={view} onView={onView} /> : null}
           </>
         ) : (
           <div className="min-w-2 flex-1" />
         )}
+        {showChat ? (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className={noDrag}
+                aria-label={chatOpen ? "Close chat" : "Open chat"}
+                aria-pressed={chatOpen}
+                onClick={onChatToggle}
+              >
+                <ChatBubbleEmpty className="size-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="left" sideOffset={6}>
+              {chatOpen ? "Close chat" : "Open chat"}
+            </TooltipContent>
+          </Tooltip>
+        ) : null}
         <span
           aria-hidden
           className={cn(
@@ -169,7 +188,7 @@ export function BrowserBar({
             if (typeof text === "string") void kom().find(tab.id, text);
           }}
         >
-          <Input name="find" aria-label="Find" placeholder="Find in page" autoFocus className="h-7 max-w-sm" />
+          <Input name="find" aria-label="Find" placeholder="Find in page" autoFocus size="sm" className="max-w-sm" />
           <p className="text-xs text-muted-foreground">{matches} matches</p>
           <Button
             type="button"
@@ -184,42 +203,6 @@ export function BrowserBar({
           </Button>
         </form>
       ) : null}
-    </div>
-  );
-}
-
-function ViewSwitch({ view, onView }: { view: CommunityView; onView: (view: CommunityView) => void }) {
-  const options = [
-    { value: "gallery" as const, label: "Gallery", icon: ViewGrid },
-    { value: "page" as const, label: "List", icon: List },
-  ];
-  return (
-    <div role="group" aria-label="Community view" className={cn("flex h-7 shrink-0 items-center rounded-[4px] bg-neutral-400 p-0.5", noDrag)}>
-      {options.map((option) => {
-        const selected = view === option.value;
-        return (
-          <Tooltip key={option.value}>
-            <TooltipTrigger asChild>
-              <button
-                type="button"
-                aria-label={option.label}
-                aria-pressed={selected}
-                className={cn(
-                  "flex size-6 items-center justify-center rounded-[2px] text-muted-foreground",
-                  noDrag,
-                  selected ? "bg-card text-foreground shadow-sm" : "hover:text-foreground",
-                )}
-                onClick={() => onView(option.value)}
-              >
-                <option.icon className="size-3.5" />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="left" sideOffset={6}>
-              {option.label}
-            </TooltipContent>
-          </Tooltip>
-        );
-      })}
     </div>
   );
 }

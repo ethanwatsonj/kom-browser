@@ -6,7 +6,6 @@ import {
   pageOrder,
   parseEntryKey,
   pinEntry,
-  placeFirst,
   unpinEntry,
   type Block,
   type BlockKind,
@@ -54,7 +53,6 @@ export function PageBlocks({
   onSkip,
   dropPreview = null,
   onLoaded,
-  addRequest = null,
 }: {
   communityId: string;
   items: FeedItem[];
@@ -67,7 +65,6 @@ export function PageBlocks({
   onSkip: (item: FeedItem) => void;
   dropPreview?: TabDropPreview | null;
   onLoaded?: () => void;
-  addRequest?: { id: number; communityId: string; kind: BlockKind; view: "page" | "gallery" } | null;
 }) {
   const [blocks, setBlocks] = useState<Block[] | null>(null);
   const [layout, setLayout] = useState<PageLayout | null>(null);
@@ -79,7 +76,6 @@ export function PageBlocks({
   const listRef = useRef<Block[]>([]);
   const layoutRef = useRef<PageLayout | null>(null);
   const loadedFor = useRef<string | null>(null);
-  const seenAdd = useRef<number | null>(null);
   const dragKeyRef = useRef<string | null>(null);
   const overKeyRef = useRef<string | null>(null);
   const onLoadedRef = useRef(onLoaded);
@@ -174,28 +170,6 @@ export function PageBlocks({
       return saved;
     });
   }
-
-  function insertFirst(kind: BlockKind) {
-    return enqueue(async () => {
-      const saved = await kom().saveBlock({ communityId, kind, text: "", url: "", title: "" });
-      const list = [saved, ...listRef.current.filter((entry) => entry.id !== saved.id)];
-      publish(communityId, list);
-      const key = blockKey(saved.id);
-      const current = pageOrder({ blocks: list, items: pageItems, layout: layoutRef.current });
-      const visual = current.visual.includes(key) ? current.visual : [key, ...current.visual];
-      const next = placeFirst(visual, current.pinned, key);
-      remember({ pinned: next.pinned, order: next.order });
-      setFocusId(saved.id);
-    });
-  }
-
-  useEffect(() => {
-    if (!addRequest || addRequest.view !== "page" || addRequest.communityId !== communityId) return;
-    if (!blocks || !layoutReady || !itemsReady) return;
-    if (seenAdd.current === addRequest.id) return;
-    seenAdd.current = addRequest.id;
-    void insertFirst(addRequest.kind).catch(fail);
-  }, [addRequest, communityId, blocks, layoutReady, itemsReady]);
 
   function insert(kind: BlockKind, afterKey: string | null, text = "") {
     return enqueue(async () => {
@@ -381,6 +355,7 @@ export function PageBlocks({
           return null;
         })
       )}
+      <AddBlockButton onAdd={(kind) => void insert(kind, null).catch(fail)} />
     </div>
   );
 }
@@ -569,7 +544,8 @@ function BlockRow({
               aria-expanded={text === "/"}
               aria-controls={text === "/" ? "block-slash-menu" : undefined}
               aria-activedescendant={text === "/" ? `slash-${BLOCK_OPTIONS[slashIndex]?.kind}` : undefined}
-              className={cn("min-h-7 resize-none", plainField)}
+              size="sm"
+              className={cn("resize-none", plainField)}
               onChange={(event) => {
                 setText(event.target.value);
                 setSlashIndex(0);
@@ -997,12 +973,12 @@ export function AddBlockButton({ onAdd }: { onAdd: (kind: BlockKind) => void }) 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm">
+        <Button variant="ghost" size="sm" className="-ml-2 text-muted-foreground">
           <Plus data-icon="inline-start" />
           Add a block
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
+      <DropdownMenuContent align="start">
         <DropdownMenuGroup>
           {BLOCK_OPTIONS.map((option) => (
             <DropdownMenuItem key={option.kind} onSelect={() => onAdd(option.kind)}>

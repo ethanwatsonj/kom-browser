@@ -20,6 +20,136 @@ export function cosine(a: number[], b: number[]): number {
   return sum;
 }
 
+const JOB_BOARD_HOST_MARKERS = [
+  "greenhouse.io",
+  "lever.co",
+  "ashbyhq.com",
+  "wellfound.com",
+  "workatastartup.com",
+];
+const ROLE_NOISE = /\b(job|jobs|applications?|openings?|roles?|hiring|careers?|listings?|board|boards)\b/g;
+const HIRING_SIGNAL =
+  /\b(hirings?|jobs?|openings?|apply|careers?|we['\u2019]?re hiring|join (our|the) team|job board|posting)\b/i;
+const FUNDING_LISTICLE =
+  /\b(funding rounds?|raised \$?\d|series [a-e] funding|startups to watch|investor matching|who['\u2019]?s writing checks|devtools funding|best .+ startups)\b/i;
+const JOB_BOARD_SCORE_FLOOR = 0.72;
+const ROLE_MATCH_SCORE_FLOOR = 0.55;
+const ROLE_MISMATCH_SCORE_CAP = 0.25;
+const FUNDING_LISTICLE_PENALTY = 0.35;
+/** Shared modifiers that must not satisfy a role match on their own (e.g. "product" in Product Manager). */
+const ROLE_MODIFIERS = new Set([
+  "associate",
+  "founding",
+  "growth",
+  "junior",
+  "lead",
+  "platform",
+  "principal",
+  "product",
+  "senior",
+  "staff",
+]);
+/** Close title-family aliases for distinctive role heads. */
+const ROLE_HEAD_ALIASES: Record<string, string[]> = {
+  designer: [
+    "designer",
+    "ux designer",
+    "ui designer",
+    "product designer",
+    "visual designer",
+    "interaction designer",
+    "design systems",
+  ],
+};
+
+export function isPublicJobBoardUrl(url: string): boolean {
+  let hostname = "";
+  try {
+    hostname = new URL(url).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  return JOB_BOARD_HOST_MARKERS.some((marker) => hostname === marker || hostname.endsWith(`.${marker}`));
+}
+
+export function looksLikeJobListing(url: string, title: string, summary: string): boolean {
+  if (isPublicJobBoardUrl(url)) return true;
+  return HIRING_SIGNAL.test(`${url} ${title} ${summary}`);
+}
+
+export function fundingListiclePenalty(title: string, summary: string): number {
+  return FUNDING_LISTICLE.test(`${title} ${summary}`) ? FUNDING_LISTICLE_PENALTY : 0;
+}
+
+export function roleTokensFromCommunity(community: Pick<Community, "name" | "taste">): string[] {
+  const fromName = tokens(community.name.toLowerCase().replace(ROLE_NOISE, " "));
+  if (fromName.length > 0) return fromName;
+  return [...new Set(community.taste.include.flatMap((line) => tokens(line)))];
+}
+
+export function matchesCommunityRole(
+  community: Pick<Community, "name" | "taste">,
+  title: string,
+  summary: string,
+): boolean {
+  const wanted = roleTokensFromCommunity(community);
+  if (wanted.length === 0) return false;
+  const haystack = `${title} ${summary}`.toLowerCase();
+  const required = wanted.filter((token) => !ROLE_MODIFIERS.has(token));
+  const need = required.length > 0 ? required : wanted;
+  return need.every((token) => roleTokenSatisfied(token, haystack));
+}
+
+function roleTokenSatisfied(token: string, haystack: string): boolean {
+  const aliases = ROLE_HEAD_ALIASES[token];
+  if (aliases) return aliases.some((alias) => haystack.includes(alias));
+  return haystack.includes(token);
+}
+
+/** Enforce title-family matching for real job listings (not every project-default "job" kind). */
+export function shouldEnforceCommunityRole(
+  community: Pick<Community, "type" | "name" | "taste">,
+  item: Pick<Item, "url" | "kind" | "title" | "summary">,
+): boolean {
+  if (community.type !== "project") return false;
+  if (roleTokensFromCommunity(community).length === 0) return false;
+  // Project sources default kind to "job"; require hiring/ATS signals before enforcing title family.
+  return looksLikeJobListing(item.url, item.title, item.summary);
+}
+
+/** Cap scores for job titles that miss the community role family. */
+export function applyRoleMismatchCap(
+  community: Pick<Community, "type" | "name" | "taste">,
+  item: Pick<Item, "url" | "kind" | "title" | "summary" | "score">,
+): number {
+  if (!shouldEnforceCommunityRole(community, item)) return item.score;
+  if (matchesCommunityRole(community, item.title, item.summary)) return item.score;
+  return Math.min(item.score, ROLE_MISMATCH_SCORE_CAP);
+}
+
+export function applyJobBoardScoreFloor(
+  community: Pick<Community, "type" | "name" | "taste">,
+  item: Pick<Item, "url" | "title" | "summary" | "score">,
+): number {
+  if (community.type !== "project") return item.score;
+  if (!isPublicJobBoardUrl(item.url)) return item.score;
+  if (!matchesCommunityRole(community, item.title, item.summary)) return item.score;
+  return Math.max(item.score, JOB_BOARD_SCORE_FLOOR);
+}
+
+/** Prefer plausible role listings for project spaces; skip funding blogs and listicles. */
+export function applyRelevanceScoreFloor(
+  community: Pick<Community, "type" | "name" | "taste">,
+  item: Pick<Item, "url" | "title" | "summary" | "score">,
+): number {
+  let score = applyJobBoardScoreFloor(community, item);
+  if (community.type !== "project") return score;
+  score = Math.max(0, score - fundingListiclePenalty(item.title, item.summary));
+  if (!matchesCommunityRole(community, item.title, item.summary)) return score;
+  if (!looksLikeJobListing(item.url, item.title, item.summary)) return score;
+  return Math.max(score, ROLE_MATCH_SCORE_FLOOR);
+}
+
 export function heuristicScore(taste: TasteProfile, title: string, summary: string): number {
   const haystack = `${title} ${summary}`.toLowerCase();
   const about = taste.about.trim();

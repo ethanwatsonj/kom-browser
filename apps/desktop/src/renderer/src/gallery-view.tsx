@@ -2,7 +2,6 @@ import {
   blockKey,
   pageOrder,
   parseEntryKey,
-  placeFirst,
   type Block,
   type BlockKind,
   type Community,
@@ -17,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { kom } from "./api";
+import { AddBlockButton } from "./page-blocks";
 import { LinkPreview, linkPreviewUrl } from "./link-preview";
 import type { FeedItem, TabDropPreview } from "./types";
 
@@ -52,7 +52,6 @@ export function GalleryView({
   dropPreview = null,
   epoch = 0,
   onLoaded,
-  addRequest = null,
 }: {
   communityId: string | null;
   communities: Community[];
@@ -67,7 +66,6 @@ export function GalleryView({
   dropPreview?: TabDropPreview | null;
   epoch?: number;
   onLoaded?: () => void;
-  addRequest?: { id: number; communityId: string; kind: BlockKind; view: "page" | "gallery" } | null;
 }) {
   const [pages, setPages] = useState<LoadedPage[] | null>(null);
   const [draft, setDraft] = useState<BlockKind | null>(null);
@@ -76,14 +74,6 @@ export function GalleryView({
   const loadGen = useRef(0);
   const onLoadedRef = useRef(onLoaded);
   onLoadedRef.current = onLoaded;
-  const seenAdd = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (!addRequest || addRequest.view !== "gallery" || addRequest.communityId !== communityId) return;
-    if (seenAdd.current === addRequest.id) return;
-    seenAdd.current = addRequest.id;
-    setDraft(addRequest.kind);
-  }, [addRequest, communityId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -174,8 +164,11 @@ export function GalleryView({
     const [blocks, layout] = await Promise.all([kom().blocks(communityId), kom().layout(communityId)]);
     const current = pageOrder({ blocks, items: pageItems, layout });
     const key = blockKey(saved.id);
-    const visual = current.visual.includes(key) ? current.visual : [key, ...current.visual];
-    const next = placeFirst(visual, current.pinned, key);
+    const visual = current.visual.includes(key) ? current.visual : [...current.visual, key];
+    const next = {
+      pinned: current.pinned.filter((entry) => entry !== key),
+      order: visual,
+    };
     const savedLayout = await kom().saveLayout({ communityId, pinned: next.pinned, order: next.order });
     loadGen.current += 1;
     setDraft(null);
@@ -187,21 +180,24 @@ export function GalleryView({
     });
   }
 
-  const addBar = draft ? (
-    <div className="pb-2">
-      <BlockDraft
-        key={draft}
-        kind={draft}
-        onCancel={() => setDraft(null)}
-        onCommit={commitDraft}
-      />
+  const addBar = communityId ? (
+    <div className="pt-4">
+      {draft ? (
+        <BlockDraft
+          key={draft}
+          kind={draft}
+          onCancel={() => setDraft(null)}
+          onCommit={commitDraft}
+        />
+      ) : (
+        <AddBlockButton onAdd={setDraft} />
+      )}
     </div>
   ) : null;
 
   if (!view) {
     return (
       <div>
-        {addBar}
         <div className="gallery-frame" aria-hidden>
           <div className="gallery-board">
             {dropPreview ? <DropTile preview={dropPreview} /> : null}
@@ -210,21 +206,21 @@ export function GalleryView({
             ))}
           </div>
         </div>
+        {addBar}
       </div>
     );
   }
   if (view.tiles.length === 0 && !dropPreview && !draft) {
     return (
       <div>
-        {addBar}
         <div className="flex min-h-[70vh] items-center justify-center text-sm text-muted-foreground">Nothing here yet.</div>
+        {addBar}
       </div>
     );
   }
 
   return (
     <div>
-      {addBar}
       <div className="gallery-frame">
         <section className="gallery-board" aria-label="Gallery">
           {dropPreview ? <DropTile preview={dropPreview} /> : null}
@@ -242,6 +238,7 @@ export function GalleryView({
           ))}
         </section>
       </div>
+      {addBar}
     </div>
   );
 }
@@ -407,13 +404,17 @@ function DropTile({ preview }: { preview: TabDropPreview }) {
   const site = loaded?.site || host(preview.url);
   const label = distinct(loaded?.title || preview.title, site) || preview.title;
   return (
-    <div inert className={cn(shell, "pointer-events-none ring-2 ring-foreground/30")} aria-hidden>
-      {loaded === null ? (
-        <PhotoSlot ratio={DEFAULT_RATIO} pulse />
-      ) : image ? (
-        <FadePhoto src={image} alt="" ratio={DEFAULT_RATIO} />
-      ) : null}
-      {loaded !== null ? <ImageCaption site={site} icon={loaded.icon} title={label} /> : null}
+    <div inert className={cn(shell, "gallery-row pointer-events-none ring-2 ring-foreground/30")} aria-hidden>
+      <div className="flex min-h-24 items-stretch">
+        {loaded === null ? (
+          <span className="w-24 shrink-0 animate-pulse bg-neutral-200 motion-reduce:animate-none" />
+        ) : image ? (
+          <span className="relative w-24 shrink-0 bg-neutral-200">
+            <img src={image} alt="" referrerPolicy="no-referrer" className="absolute inset-0 size-full object-cover" />
+          </span>
+        ) : null}
+        {loaded !== null ? <ImageCaption site={site} icon={loaded.icon} title={label} className="min-w-0 flex-1" /> : null}
+      </div>
     </div>
   );
 }
@@ -603,39 +604,53 @@ function LinkTile({
   const site = preview?.site || host(tile.url);
   const label = distinct(preview?.title || tile.title, site);
   const waiting = frame.kind === "pending" && !tile.image && preview === null;
-  const ratio = frame.kind === "ratio" ? frame.ratio : DEFAULT_RATIO;
   const showPhoto = imageOk && (frame.kind === "ratio" || waiting || Boolean(image));
 
   return (
-    <div className={cn(shell, "group")}>
-      {showPhoto ? (
-        <button type="button" className="block w-full cursor-pointer text-left" aria-label={`Open ${label || site}`} onClick={onOpen}>
-          {image ? (
-            <FadePhoto src={image} alt="" ratio={ratio} onError={() => setImageOk(false)} />
-          ) : (
-            <PhotoSlot ratio={ratio} pulse />
-          )}
-        </button>
-      ) : null}
-      <ImageCaption
-        community={tile.community}
-        site={site}
-        icon={preview?.icon ?? ""}
-        date={tile.date}
-        title={label}
-        detail={tile.meta}
-        pending={waiting}
-        onOpen={onOpen}
-        onOpenCommunity={onOpenCommunity}
-        openLabel={showPhoto ? undefined : `Open ${label || site}`}
-      />
+    <div className={cn(shell, "gallery-row group")}>
+      <div className="flex min-h-24 w-full items-stretch">
+        {showPhoto ? (
+          <button
+            type="button"
+            className={cn(
+              "relative w-24 shrink-0 cursor-pointer bg-neutral-200",
+              waiting && !image && "animate-pulse motion-reduce:animate-none",
+            )}
+            aria-label={`Open ${label || site}`}
+            onClick={onOpen}
+          >
+            {image ? (
+              <img
+                src={image}
+                alt=""
+                referrerPolicy="no-referrer"
+                className="absolute inset-0 size-full object-cover"
+                onError={() => setImageOk(false)}
+              />
+            ) : null}
+          </button>
+        ) : null}
+        <ImageCaption
+          community={tile.community}
+          site={site}
+          icon={preview?.icon ?? ""}
+          date={tile.date}
+          title={label}
+          detail={tile.meta}
+          pending={waiting}
+          onOpen={onOpen}
+          onOpenCommunity={onOpenCommunity}
+          openLabel={showPhoto ? undefined : `Open ${label || site}`}
+          className="min-w-0 flex-1 self-center"
+        />
+      </div>
       {onLike && onSkip ? (
         <div className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
           <div className="pointer-events-auto absolute top-2 right-2 flex gap-1">
             <TileButton
               label="More like this"
               pressed={saved}
-              onImage={Boolean(image)}
+              onImage
               onClick={() => {
                 if (saved) return;
                 setSaved(true);
@@ -645,13 +660,9 @@ function LinkTile({
                 });
               }}
             >
-              {saved ? (
-                <HeartSolid className={cn("size-3.5", image ? "text-rose-600" : "text-rose-300")} />
-              ) : (
-                <Heart className="size-3.5" />
-              )}
+              {saved ? <HeartSolid className="size-3.5 text-rose-600" /> : <Heart className="size-3.5" />}
             </TileButton>
-            <TileButton label="Skip" onImage={Boolean(image)} onClick={onSkip}>
+            <TileButton label="Skip" onImage onClick={onSkip}>
               <Xmark className="size-3.5" />
             </TileButton>
           </div>
@@ -672,6 +683,7 @@ function ImageCaption({
   onOpen,
   onOpenCommunity,
   openLabel,
+  className,
 }: {
   community?: string;
   site?: string;
@@ -683,6 +695,7 @@ function ImageCaption({
   onOpen?: () => void;
   onOpenCommunity?: () => void;
   openLabel?: string;
+  className?: string;
 }) {
   const when = date ? shortDate(date) : "";
   const [iconOk, setIconOk] = useState(true);
@@ -722,7 +735,7 @@ function ImageCaption({
     </>
   );
   return (
-    <span className="block px-3 py-2.5">
+    <span className={cn("block px-3 py-2.5", className)}>
       {community ? (
         onOpenCommunity ? (
           <button

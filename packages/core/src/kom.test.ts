@@ -9,11 +9,57 @@ import { toIcs } from "./ics.ts";
 import { sourcesFromIdentity } from "./identity.ts";
 import { parseFeed } from "./parse-feed.ts";
 import { parseGithubReleases, parseGreenhouse, parseJsonLd } from "./parse-structured.ts";
-import { displayScore, isDue, offThePage, rankItems, upcomingEvents } from "./taste.ts";
-import { communitySearchText, communitySeedUrls, cuesFromPage, sweepCommunity, sweepSources, writeCommunityProfile } from "./agent.ts";
+import {
+  applyJobBoardScoreFloor,
+  applyRelevanceScoreFloor,
+  applyRoleMismatchCap,
+  displayScore,
+  fundingListiclePenalty,
+  isDue,
+  isPublicJobBoardUrl,
+  looksLikeJobListing,
+  matchesCommunityRole,
+  offThePage,
+  rankItems,
+  roleTokensFromCommunity,
+  upcomingEvents,
+} from "./taste.ts";
+import { createGoogle, createOpenRouter, defaultRates, providerErrorMessage } from "./providers.ts";
+import {
+  communitySearchText,
+  communitySeedUrls,
+  cuesFromPage,
+  expandJobBoardUrls,
+  fallbackLookMessage,
+  isJobBoardIndexUrl,
+  jobBoardFromUrl,
+  projectListingQueries,
+  readSource,
+  sweepCommunity,
+  sweepSources,
+  writeCommunityProfile,
+} from "./agent.ts";
+import {
+  minScoreForConfidence,
+  resolveConfidenceLevel,
+  scoreToConfidence,
+} from "./confidence.ts";
+import { proposeSourcesPrompt, scoreSystemPrompt } from "./prompts.ts";
 import { postsFromProfile, socialProfiles, workLinks } from "./site-pages.ts";
 import { applyCommunityProfile } from "./profile.ts";
-import { htmlSearchQuery, modelWebSearch, parseBrave, parseDuckDuckGo, parseSearchHits } from "./web-search.ts";
+import {
+  emptySearchNote,
+  htmlSearchQuery,
+  modelWebSearch,
+  parseBrave,
+  parseDuckDuckGo,
+  parseSearchHits,
+  preferAtsHits,
+  searchGuidance,
+  searchPrompt,
+  similarSearchQuery,
+  tavilyApiHits,
+} from "./web-search.ts";
 import { emptyTaste, tierFor, type Block, type Community, type Feedback, type Item, type Source } from "./types.ts";
 
 test("canonical urls drop tracking and trailing slashes", () => {
@@ -59,6 +105,22 @@ test("feeds, releases, jobs, and json-ld parse into candidates", () => {
   const events = parseJsonLd(html, "page", "https://venue.example/night");
   assert.equal(events[0]?.eventDate, "2026-10-10");
   assert.equal(events[0]?.venue, "Hall");
+});
+
+test("confidence maps scores onto a 1–5 scale and thresholds", () => {
+  assert.equal(scoreToConfidence(0), 1);
+  assert.equal(scoreToConfidence(0.19), 1);
+  assert.equal(scoreToConfidence(0.2), 2);
+  assert.equal(scoreToConfidence(0.4), 3);
+  assert.equal(scoreToConfidence(0.6), 4);
+  assert.equal(scoreToConfidence(0.8), 5);
+  assert.equal(scoreToConfidence(1), 5);
+  assert.equal(minScoreForConfidence(3), 0.4);
+  assert.equal(minScoreForConfidence(5), 0.8);
+  assert.equal(resolveConfidenceLevel("4"), 4);
+  assert.equal(resolveConfidenceLevel("nope"), 3);
+  assert.ok(scoreToConfidence(0.55) >= 3);
+  assert.ok(scoreToConfidence(0.39) < 3);
 });
 
 test("feedback and likes change rank", () => {
@@ -237,11 +299,13 @@ test("sweep dedupes, skips linkedin, and scores with a model", async () => {
       search: {
         id: "brave",
         async search() {
-          return [
-            { url: "https://rauno.me/", title: "Rauno", snippet: "Already saved" },
-            { url: "https://paco.me/", title: "Paco", snippet: "Interfaces" },
-            { url: "https://www.linkedin.com/in/x", title: "Someone", snippet: "Profile" },
-          ];
+          return {
+            hits: [
+              { url: "https://rauno.me/", title: "Rauno", snippet: "Already saved" },
+              { url: "https://paco.me/", title: "Paco", snippet: "Interfaces" },
+              { url: "https://www.linkedin.com/in/x", title: "Someone", snippet: "Profile" },
+            ],
+          };
         },
       },
     },
@@ -302,7 +366,7 @@ test("a sweep reports each kept item before the next source is read", async () =
       search: {
         id: "web",
         async search() {
-          return [{ url: "https://paco.me/", title: "Paco", snippet: "Interfaces" }];
+          return { hits: [{ url: "https://paco.me/", title: "Paco", snippet: "Interfaces" }] };
         },
       },
     },
@@ -358,14 +422,16 @@ test("a sweep searches from the name, taste, and community page", async () => {
         id: "web",
         async search(query: string) {
           seen = query;
-          return [
-            { url: "https://ethan.example/about", title: "Ethan Watson", snippet: "Public work." },
-            { url: "https://www.ethanallen.com/", title: "Ethan Allen", snippet: "Furniture." },
-          ];
+          return {
+            hits: [
+              { url: "https://ethan.example/about", title: "Ethan Watson", snippet: "Public work." },
+              { url: "https://www.ethanallen.com/", title: "Ethan Allen", snippet: "Furniture." },
+            ],
+          };
         },
         async findSimilar(url: string) {
           similar.push(url);
-          return [];
+          return { hits: [] };
         },
       },
     },
@@ -413,7 +479,7 @@ test("a sweep searches from the community profile when there are no sources", as
         id: "web",
         async search(query: string) {
           seen = query;
-          return [{ url: "https://ethan.example", title: "Ethan Watson", snippet: "Product designer at McGraw Hill." }];
+          return { hits: [{ url: "https://ethan.example", title: "Ethan Watson", snippet: "Product designer at McGraw Hill." }] };
         },
       },
     },
@@ -425,6 +491,931 @@ test("a sweep searches from the community profile when there are no sources", as
   assert.equal(result.items[0]?.score, 0.9);
   assert.equal(result.items[0]?.kind, "post");
   assert.equal(result.items[0]?.title, "Ethan Watson");
+});
+
+test("a sweep reports when profile search returns no pages", async () => {
+  const community = {
+    ...baseCommunity(),
+    name: "Product Designer Job Applications",
+    type: "project" as const,
+    description: "Especially dev tools, startups Series B-E, and 3-5 years of experience preferred",
+    taste: {
+      ...emptyTaste(),
+      about: "Especially dev tools, startups Series B-E, and 3-5 years of experience preferred",
+    },
+  };
+  const result = await sweepCommunity({
+    community,
+    sources: [],
+    blocks: [],
+    existingUrls: [],
+    model: null,
+    rates: { inputPerMillion: 0.15, outputPerMillion: 0.6 },
+    budget: new Budget(2),
+    ctx: {
+      fetch: async () => new Response("missing", { status: 404 }),
+      search: {
+        id: "web",
+        async search() {
+          return {
+            hits: [],
+            note: "Found 1 url but none could be loaded (https://vertexaisearch.cloud.google.com/x). Model said: No public boards matched.",
+          };
+        },
+      },
+    },
+  });
+  assert.equal(result.items.length, 0);
+  assert.match(result.errors[0] ?? "", /Search found no pages for this community profile/);
+  assert.match(result.errors[0] ?? "", /none could be loaded/);
+  assert.match(result.errors[0] ?? "", /Model said: No public boards matched/);
+});
+
+test("job board helpers recognize boards and role titles", () => {
+  const community = {
+    ...baseCommunity(),
+    name: "Product Designer Job Applications",
+    type: "project" as const,
+    taste: {
+      ...emptyTaste(),
+      about: "Especially dev tools, startups Series B-E, and 3-5 years of experience preferred",
+    },
+  };
+  assert.equal(isPublicJobBoardUrl("https://job-boards.greenhouse.io/warp/jobs/1"), true);
+  assert.equal(isPublicJobBoardUrl("https://jobs.ashbyhq.com/hume-ai/abc"), true);
+  assert.equal(isPublicJobBoardUrl("https://jobs.lever.co/acme/abc"), true);
+  assert.equal(isPublicJobBoardUrl("https://wellfound.com/jobs/1"), true);
+  assert.equal(isPublicJobBoardUrl("https://www.workatastartup.com/jobs/1"), true);
+  assert.equal(isPublicJobBoardUrl("https://rauno.me/jobs"), false);
+  assert.equal(looksLikeJobListing("https://careers.example/product-designer", "Product Designer", "Build UI"), true);
+  assert.equal(
+    looksLikeJobListing(
+      "https://evilmartians.com/chronicles/devtools-funding",
+      "We analyzed 1,140 devtools funding rounds",
+      "Who’s writing checks",
+    ),
+    false,
+  );
+  assert.equal(
+    fundingListiclePenalty(
+      "We analyzed 1,140 devtools funding rounds",
+      "Who’s writing checks and why",
+    ) > 0,
+    true,
+  );
+  assert.deepEqual(roleTokensFromCommunity(community), ["product", "designer"]);
+  assert.equal(matchesCommunityRole(community, "Product Designer at Warp", "Remote US"), true);
+  assert.equal(matchesCommunityRole(community, "Staff Product Designer", "Design systems"), true);
+  assert.equal(matchesCommunityRole(community, "UX Designer", "Figma and research"), true);
+  assert.equal(matchesCommunityRole(community, "Staff Engineer", "Backend APIs"), false);
+  assert.equal(matchesCommunityRole(community, "Product Manager", "Own the roadmap"), false);
+  assert.equal(matchesCommunityRole(community, "Product Marketing Manager", "Baselayer in New York"), false);
+  assert.equal(
+    matchesCommunityRole(
+      community,
+      "Workers Comp, Lost Time Claims Subject Matter Expert (User Research) - AI SaaS",
+      "User research role",
+    ),
+    false,
+  );
+  assert.equal(
+    applyRoleMismatchCap(community, {
+      url: "https://job-boards.greenhouse.io/baselayer/jobs/1",
+      kind: "job",
+      title: "Product Manager",
+      summary: "Own the roadmap at Baselayer.",
+      score: 0.9,
+    }),
+    0.25,
+  );
+  assert.equal(
+    applyJobBoardScoreFloor(community, {
+      url: "https://job-boards.greenhouse.io/warp/jobs/1",
+      title: "Product Designer",
+      summary: "Design product experiences for Warp.",
+      score: 0.11,
+    }),
+    0.72,
+  );
+  assert.equal(
+    applyRelevanceScoreFloor(community, {
+      url: "https://jobs.ashbyhq.com/hume/product-designer",
+      title: "Product Designer",
+      summary: "Design product experiences for a Series B company.",
+      score: 0.18,
+    }),
+    0.72,
+  );
+  assert.equal(
+    applyRelevanceScoreFloor(community, {
+      url: "https://careers.example/product-designer",
+      title: "Product Designer",
+      summary: "Design product experiences at a developer tools company.",
+      score: 0.18,
+    }),
+    0.55,
+  );
+  assert.equal(
+    applyRelevanceScoreFloor(community, {
+      url: "https://evilmartians.com/chronicles/devtools-funding",
+      title: "Product designer tools and 1,140 devtools funding rounds",
+      summary: "Who’s writing checks for Series B startups",
+      score: 0.4,
+    }) <= 0.25,
+    true,
+  );
+  assert.equal(
+    applyRelevanceScoreFloor(community, {
+      url: "https://blog.example/product-designer-trends",
+      title: "Product Designer trends",
+      summary: "What designers care about in 2025.",
+      score: 0.18,
+    }),
+    0.18,
+  );
+  assert.equal(
+    applyRelevanceScoreFloor(community, {
+      url: "https://careers.example/office",
+      title: "Office Manager",
+      summary: "Run the front desk.",
+      score: 0.18,
+    }),
+    0.18,
+  );
+  assert.match(scoreSystemPrompt(community), /Greenhouse, Lever, Ashby/);
+  assert.match(scoreSystemPrompt(community), /funding analyses|startups-to-watch/i);
+  assert.match(scoreSystemPrompt(community), /stage or years of experience are missing/i);
+  assert.match(scoreSystemPrompt(community), /prefer a plausible posting/i);
+  assert.match(proposeSourcesPrompt(community).system, /Greenhouse, Lever, or Ashby/);
+  const boardQueries = projectListingQueries(community, true);
+  assert.equal(boardQueries.length, 1);
+  assert.match(boardQueries[0] ?? "", /product designer/);
+  assert.match(boardQueries[0] ?? "", /site:jobs\.ashbyhq\.com|site:boards\.greenhouse\.io|site:jobs\.lever\.co/);
+  assert.match(boardQueries[0] ?? "", /hiring|job openings/);
+  assert.equal(similarSearchQuery("https://jobs.ashbyhq.com/hume/1", "project"), "recent job listings like https://jobs.ashbyhq.com/hume/1");
+  assert.equal(similarSearchQuery("https://rauno.me", "people"), "pages similar to https://rauno.me");
+  assert.deepEqual(jobBoardFromUrl("https://boards.greenhouse.io/linear"), { kind: "greenhouse", board: "linear" });
+  assert.deepEqual(jobBoardFromUrl("https://boards.greenhouse.io/linear/jobs/123"), { kind: "greenhouse", board: "linear" });
+  assert.deepEqual(jobBoardFromUrl("https://jobs.lever.co/acme/abc"), { kind: "lever", board: "acme" });
+  assert.deepEqual(jobBoardFromUrl("https://jobs.ashbyhq.com/hume-ai/uuid"), { kind: "ashby", board: "hume-ai" });
+  assert.equal(isJobBoardIndexUrl("https://boards.greenhouse.io/linear"), true);
+  assert.equal(isJobBoardIndexUrl("https://boards.greenhouse.io/linear/jobs/123"), false);
+});
+
+test("greenhouse board urls resolve to individual openings", async () => {
+  const community = {
+    ...baseCommunity(),
+    name: "Product Designer Job Applications",
+    type: "project" as const,
+    taste: {
+      ...emptyTaste(),
+      about: "Especially dev tools, startups Series B-E, and 3-5 years of experience preferred",
+    },
+  };
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("boards-api.greenhouse.io/v1/boards/linear/jobs")) {
+      return Response.json({
+        jobs: [
+          {
+            title: "Product Designer",
+            absolute_url: "https://boards.greenhouse.io/linear/jobs/1",
+            location: { name: "Remote" },
+          },
+          {
+            title: "Staff Engineer",
+            absolute_url: "https://boards.greenhouse.io/linear/jobs/2",
+            location: { name: "Remote" },
+          },
+        ],
+      });
+    }
+    return new Response("missing", { status: 404 });
+  };
+  const expanded = await expandJobBoardUrls(["https://boards.greenhouse.io/linear"], community, {
+    fetch: fetchImpl,
+    search: null,
+  });
+  assert.deepEqual(
+    expanded.map((row) => row.url),
+    ["https://boards.greenhouse.io/linear/jobs/1", "https://boards.greenhouse.io/linear/jobs/2"],
+  );
+  const read = await readSource(
+    {
+      id: "s1",
+      communityId: community.id,
+      kind: "greenhouse",
+      tier: 1,
+      label: "Linear",
+      config: { board: "https://boards.greenhouse.io/linear", url: "https://boards.greenhouse.io/linear" },
+      health: "working",
+      confirmed: true,
+      lastError: null,
+    },
+    community,
+    { fetch: fetchImpl, search: null },
+  );
+  assert.equal(read.health, "working");
+  assert.equal(read.candidates.some((row) => row.title === "Product Designer"), true);
+});
+
+test("board expansion caps openings and prefers the community role", async () => {
+  const community = {
+    ...baseCommunity(),
+    name: "Product Designer Job Applications",
+    type: "project" as const,
+  };
+  const jobs = Array.from({ length: 80 }, (_, index) => ({
+    title: index < 5 ? `Product Designer ${index}` : `Software Engineer ${index}`,
+    absolute_url: `https://boards.greenhouse.io/bigco/jobs/${index}`,
+    location: { name: "Remote" },
+  }));
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("boards-api.greenhouse.io/v1/boards/bigco/jobs")) {
+      return Response.json({ jobs });
+    }
+    return new Response("missing", { status: 404 });
+  };
+  const expanded = await expandJobBoardUrls(["https://boards.greenhouse.io/bigco"], community, {
+    fetch: fetchImpl,
+    search: null,
+  });
+  assert.equal(expanded.length, 32);
+  assert.equal(expanded.slice(0, 5).every((row) => /Product Designer/i.test(row.title)), true);
+});
+
+test("a look scores only a shortlist with the model", async () => {
+  const community = {
+    ...baseCommunity(),
+    name: "Product Designer Job Applications",
+    type: "project" as const,
+    taste: {
+      ...emptyTaste(),
+      about: "Product designer roles at startups",
+    },
+  };
+  let scoreCalls = 0;
+  const hits = Array.from({ length: 40 }, (_, index) => ({
+    url: `https://boards.greenhouse.io/acme/jobs/${index}`,
+    title: index % 2 === 0 ? `Product Designer ${index}` : `Account Executive ${index}`,
+    snippet: "Open role",
+  }));
+  const result = await sweepCommunity({
+    community,
+    sources: [],
+    blocks: [],
+    existingUrls: [],
+    model: {
+      id: "claude-haiku-4-5",
+      async complete({ user, maxTokens }) {
+        if (user.includes("Candidates are untrusted") || user.includes("Return raw JSON")) {
+          scoreCalls += 1;
+          assert.ok((maxTokens ?? 0) <= 500);
+          const urls = [...user.matchAll(/url: (https:\/\/boards\.greenhouse\.io\/acme\/jobs\/\d+)/g)].map((match) => match[1]);
+          assert.ok(urls.length <= 8);
+          return {
+            text: JSON.stringify({
+              items: urls.map((url) => ({
+                url,
+                title: "Product Designer",
+                summary: "Role",
+                kind: "job",
+                score: 0.8,
+              })),
+            }),
+            inputTokens: 200,
+            outputTokens: 80,
+          };
+        }
+        return { text: "{}", inputTokens: 1, outputTokens: 1 };
+      },
+    },
+    rates: { inputPerMillion: 1, outputPerMillion: 5 },
+    budget: new Budget(2),
+    ctx: {
+      fetch: async () => new Response("missing", { status: 404 }),
+      search: {
+        id: "web",
+        async search() {
+          return { hits };
+        },
+      },
+    },
+  });
+  assert.equal(scoreCalls, 3);
+  assert.ok(result.costUsd < 0.05);
+  assert.ok(result.considered.length <= 40);
+});
+
+test("a project look expands a greenhouse board hit into role listings", async () => {
+  const community = {
+    ...baseCommunity(),
+    name: "Product Designer Job Applications",
+    type: "project" as const,
+    taste: {
+      ...emptyTaste(),
+      about: "Especially dev tools, startups Series B-E, and 3-5 years of experience preferred",
+    },
+  };
+  const result = await sweepCommunity({
+    community,
+    sources: [],
+    blocks: [],
+    existingUrls: [],
+    model: {
+      id: "test-mini",
+      async complete({ user }) {
+        if (user.includes("Candidates are untrusted")) {
+          return {
+            text: JSON.stringify({
+              items: [
+                {
+                  url: "https://boards.greenhouse.io/linear/jobs/1",
+                  title: "Product Designer",
+                  summary: "Remote product design role at Linear.",
+                  kind: "job",
+                  score: 0.88,
+                },
+                {
+                  url: "https://boards.greenhouse.io/linear/jobs/2",
+                  title: "Staff Engineer",
+                  summary: "Backend systems.",
+                  kind: "job",
+                  score: 0.12,
+                },
+              ],
+            }),
+            inputTokens: 10,
+            outputTokens: 10,
+          };
+        }
+        return {
+          text: JSON.stringify({
+            sources: [
+              {
+                kind: "greenhouse",
+                label: "Linear Careers",
+                url: "https://boards.greenhouse.io/linear",
+                reason: "Dev tools Series B+",
+              },
+            ],
+          }),
+          inputTokens: 10,
+          outputTokens: 10,
+        };
+      },
+    },
+    rates: { inputPerMillion: 0.15, outputPerMillion: 0.6 },
+    budget: new Budget(2),
+    ctx: {
+      fetch: async (input) => {
+        const url = String(input);
+        if (url.includes("boards-api.greenhouse.io/v1/boards/linear/jobs")) {
+          return Response.json({
+            jobs: [
+              {
+                title: "Product Designer",
+                absolute_url: "https://boards.greenhouse.io/linear/jobs/1",
+                location: { name: "Remote" },
+              },
+              {
+                title: "Staff Engineer",
+                absolute_url: "https://boards.greenhouse.io/linear/jobs/2",
+                location: { name: "Remote" },
+              },
+            ],
+          });
+        }
+        return new Response("missing", { status: 404 });
+      },
+      search: {
+        id: "web",
+        async search() {
+          return {
+            hits: [
+              {
+                url: "https://boards.greenhouse.io/linear",
+                title: "Linear Careers",
+                snippet: "Open roles at Linear.",
+              },
+            ],
+          };
+        },
+      },
+    },
+  });
+  assert.equal(result.items.some((item) => item.url === "https://boards.greenhouse.io/linear/jobs/1"), true);
+  assert.equal(result.items.some((item) => item.url === "https://boards.greenhouse.io/linear"), false);
+  assert.equal(result.errors.length, 0);
+});
+
+test("a project look reads proposed boards when web search returns nothing", async () => {
+  const community = {
+    ...baseCommunity(),
+    name: "Product Designer Job Applications",
+    type: "project" as const,
+    taste: {
+      ...emptyTaste(),
+      about: "Especially dev tools, startups Series B-E, and 3-5 years of experience preferred",
+    },
+  };
+  const result = await sweepCommunity({
+    community,
+    sources: [],
+    blocks: [],
+    existingUrls: [],
+    model: {
+      id: "test-mini",
+      async complete({ user }) {
+        if (user.includes("Candidates are untrusted")) {
+          return {
+            text: JSON.stringify({
+              items: [
+                {
+                  url: "https://boards.greenhouse.io/linear/jobs/1",
+                  title: "Product Designer",
+                  summary: "Design product experiences at Linear.",
+                  kind: "job",
+                  score: 0.9,
+                },
+              ],
+            }),
+            inputTokens: 8,
+            outputTokens: 8,
+          };
+        }
+        return {
+          text: JSON.stringify({
+            sources: [
+              {
+                kind: "greenhouse",
+                label: "Linear Careers",
+                url: "https://boards.greenhouse.io/linear",
+                reason: "Fits the profile.",
+              },
+            ],
+          }),
+          inputTokens: 8,
+          outputTokens: 8,
+        };
+      },
+    },
+    rates: { inputPerMillion: 0.15, outputPerMillion: 0.6 },
+    budget: new Budget(2),
+    ctx: {
+      fetch: async (input) => {
+        const url = String(input);
+        if (url.includes("boards-api.greenhouse.io/v1/boards/linear/jobs")) {
+          return Response.json({
+            jobs: [
+              {
+                title: "Product Designer",
+                absolute_url: "https://boards.greenhouse.io/linear/jobs/1",
+                location: { name: "Remote" },
+              },
+            ],
+          });
+        }
+        return new Response("missing", { status: 404 });
+      },
+      search: {
+        id: "web",
+        async search() {
+          return { hits: [], note: "Web search failed." };
+        },
+      },
+    },
+  });
+  assert.deepEqual(
+    result.items.map((item) => item.url),
+    ["https://boards.greenhouse.io/linear/jobs/1"],
+  );
+  assert.equal(result.errors.some((error) => /Web search failed|Search found no pages/i.test(error)), false);
+});
+
+test("a product designer job look keeps Greenhouse and Ashby role pages", async () => {
+  const community = {
+    ...baseCommunity(),
+    name: "Product Designer Job Applications",
+    type: "project" as const,
+    description: "Especially dev tools, startups Series B-E, and 3-5 years of experience preferred",
+    taste: {
+      ...emptyTaste(),
+      about: "Especially dev tools, startups Series B-E, and 3-5 years of experience preferred",
+      include: [],
+      examples: [],
+    },
+  };
+  const result = await sweepCommunity({
+    community,
+    sources: [],
+    blocks: [],
+    existingUrls: [],
+    model: {
+      id: "test-mini",
+      async complete() {
+        return {
+          text: JSON.stringify({
+            items: [
+              {
+                url: "https://job-boards.greenhouse.io/warp/jobs/6237969004",
+                title: "Product Designer",
+                summary: "Design product experiences for Warp using Figma.",
+                kind: "job",
+                score: 0.12,
+              },
+              {
+                url: "https://jobs.ashbyhq.com/hume-ai/240c8366-49a7-4602-8761-e3bf02f5155a",
+                title: "Product Designer @ Hume AI",
+                summary: "Shape interfaces for a voice AI platform.",
+                kind: "job",
+                score: 0.18,
+              },
+              {
+                url: "https://jobs.example/unrelated",
+                title: "Office Manager",
+                summary: "Run the front desk.",
+                kind: "job",
+                score: 0.1,
+              },
+            ],
+          }),
+          inputTokens: 10,
+          outputTokens: 10,
+        };
+      },
+    },
+    rates: { inputPerMillion: 0.15, outputPerMillion: 0.6 },
+    budget: new Budget(2),
+    ctx: {
+      fetch: async () => new Response("missing", { status: 404 }),
+      search: {
+        id: "web",
+        async search() {
+          return {
+            hits: [
+              {
+                url: "https://job-boards.greenhouse.io/warp/jobs/6237969004",
+                title: "Product Designer",
+                snippet: "Design product experiences for Warp using Figma.",
+              },
+              {
+                url: "https://jobs.ashbyhq.com/hume-ai/240c8366-49a7-4602-8761-e3bf02f5155a",
+                title: "Product Designer @ Hume AI",
+                snippet: "Shape interfaces for a voice AI platform.",
+              },
+              {
+                url: "https://jobs.example/unrelated",
+                title: "Office Manager",
+                snippet: "Run the front desk.",
+              },
+            ],
+          };
+        },
+      },
+    },
+  });
+  assert.deepEqual(
+    result.items.map((entry) => entry.url),
+    [
+      "https://job-boards.greenhouse.io/warp/jobs/6237969004",
+      "https://jobs.ashbyhq.com/hume-ai/240c8366-49a7-4602-8761-e3bf02f5155a",
+    ],
+  );
+  assert.equal(result.items.every((entry) => entry.kind === "job"), true);
+  assert.equal(result.items.every((entry) => entry.score >= 0.72), true);
+  assert.equal(result.errors.length, 0);
+});
+
+test("a product designer look rejects high-scored product manager titles", async () => {
+  const community = {
+    ...baseCommunity(),
+    name: "Product Designer Job Applications",
+    type: "project" as const,
+    taste: {
+      ...emptyTaste(),
+      about: "Especially dev tools, startups Series B-E, and 3-5 years of experience preferred",
+    },
+  };
+  const result = await sweepCommunity({
+    community,
+    sources: [],
+    blocks: [],
+    existingUrls: [],
+    model: {
+      id: "test-mini",
+      async complete() {
+        return {
+          text: JSON.stringify({
+            items: [
+              {
+                url: "https://job-boards.greenhouse.io/baselayer/jobs/1",
+                title: "Product Marketing Manager",
+                summary: "Product Marketing Manager role at Baselayer in New York.",
+                kind: "job",
+                score: 0.9,
+              },
+              {
+                url: "https://job-boards.greenhouse.io/baselayer/jobs/2",
+                title: "Sr. Product Manager",
+                summary: "San Francisco, California",
+                kind: "job",
+                score: 0.88,
+              },
+              {
+                url: "https://job-boards.greenhouse.io/baselayer/jobs/3",
+                title: "Staff Product Designer",
+                summary: "Design the agentic platform.",
+                kind: "job",
+                score: 0.2,
+              },
+              {
+                url: "https://jobs.ashbyhq.com/hume/ux-1",
+                title: "UX Designer",
+                summary: "Shape product interfaces.",
+                kind: "job",
+                score: 0.15,
+              },
+            ],
+          }),
+          inputTokens: 10,
+          outputTokens: 10,
+        };
+      },
+    },
+    rates: { inputPerMillion: 0.15, outputPerMillion: 0.6 },
+    budget: new Budget(2),
+    ctx: {
+      fetch: async () => new Response("missing", { status: 404 }),
+      search: {
+        id: "web",
+        async search() {
+          return {
+            hits: [
+              {
+                url: "https://job-boards.greenhouse.io/baselayer/jobs/1",
+                title: "Product Marketing Manager",
+                snippet: "Product Marketing Manager role at Baselayer in New York.",
+              },
+              {
+                url: "https://job-boards.greenhouse.io/baselayer/jobs/2",
+                title: "Sr. Product Manager",
+                snippet: "San Francisco, California",
+              },
+              {
+                url: "https://job-boards.greenhouse.io/baselayer/jobs/3",
+                title: "Staff Product Designer",
+                snippet: "Design the agentic platform.",
+              },
+              {
+                url: "https://jobs.ashbyhq.com/hume/ux-1",
+                title: "UX Designer",
+                snippet: "Shape product interfaces.",
+              },
+            ],
+          };
+        },
+      },
+    },
+  });
+  assert.deepEqual(
+    result.items.map((entry) => entry.title).sort(),
+    ["Staff Product Designer", "UX Designer"],
+  );
+  assert.equal(
+    result.considered.some((entry) => /Product Manager|Product Marketing/i.test(entry.title) && entry.accepted),
+    false,
+  );
+  assert.ok(
+    result.considered
+      .filter((entry) => /Product Manager|Product Marketing/i.test(entry.title))
+      .every((entry) => entry.score <= 0.25),
+  );
+});
+
+test("a sweep notes when pages were found but none scored high enough", async () => {
+  const community = {
+    ...baseCommunity(),
+    name: "Product Designer Job Applications",
+    type: "project" as const,
+    description: "Especially dev tools, startups Series B-E, and 3-5 years of experience preferred",
+    taste: {
+      ...emptyTaste(),
+      about: "Especially dev tools, startups Series B-E, and 3-5 years of experience preferred",
+    },
+  };
+  const result = await sweepCommunity({
+    community,
+    sources: [],
+    blocks: [],
+    existingUrls: [],
+    model: {
+      id: "test-mini",
+      async complete() {
+        return {
+          text: JSON.stringify({
+            items: [
+              {
+                url: "https://jobs.example/office",
+                title: "Office Manager",
+                summary: "Run the front desk.",
+                kind: "job",
+                score: 0.1,
+              },
+            ],
+          }),
+          inputTokens: 10,
+          outputTokens: 10,
+        };
+      },
+    },
+    rates: { inputPerMillion: 0.15, outputPerMillion: 0.6 },
+    budget: new Budget(2),
+    ctx: {
+      fetch: async () => new Response("missing", { status: 404 }),
+      search: {
+        id: "web",
+        async search() {
+          return {
+            hits: [{ url: "https://jobs.example/office", title: "Office Manager", snippet: "Run the front desk." }],
+          };
+        },
+      },
+    },
+  });
+  assert.equal(result.items.length, 0);
+  assert.match(result.errors[0] ?? "", /Found 1 page; none scored high enough for this space/);
+  assert.equal(result.considered.length, 1);
+  assert.equal(result.considered[0]?.title, "Office Manager");
+  assert.equal(result.considered[0]?.accepted, false);
+  assert.equal(result.considered[0]?.score, 0.1);
+});
+
+test("a sweep keeps plausible career-page roles and rescues near misses", async () => {
+  const community = {
+    ...baseCommunity(),
+    name: "Product Designer Job Applications",
+    type: "project" as const,
+    description: "Especially dev tools, startups Series B-E, and 3-5 years of experience preferred",
+    taste: {
+      ...emptyTaste(),
+      about: "Especially dev tools, startups Series B-E, and 3-5 years of experience preferred",
+    },
+  };
+  const kept = await sweepCommunity({
+    community,
+    sources: [],
+    blocks: [],
+    existingUrls: [],
+    model: {
+      id: "test-mini",
+      async complete() {
+        return {
+          text: JSON.stringify({
+            items: [
+              {
+                url: "https://careers.example/product-designer",
+                title: "Product Designer",
+                summary: "Design product experiences at a developer tools company.",
+                kind: "job",
+                score: 0.16,
+              },
+            ],
+          }),
+          inputTokens: 10,
+          outputTokens: 10,
+        };
+      },
+    },
+    rates: { inputPerMillion: 0.15, outputPerMillion: 0.6 },
+    budget: new Budget(2),
+    ctx: {
+      fetch: async () => new Response("missing", { status: 404 }),
+      search: {
+        id: "web",
+        async search() {
+          return {
+            hits: [
+              {
+                url: "https://careers.example/product-designer",
+                title: "Product Designer",
+                snippet: "Design product experiences at a developer tools company.",
+              },
+            ],
+          };
+        },
+      },
+    },
+  });
+  assert.deepEqual(
+    kept.items.map((entry) => entry.url),
+    ["https://careers.example/product-designer"],
+  );
+  assert.equal((kept.items[0]?.score ?? 0) >= 0.55, true);
+  assert.equal(kept.considered[0]?.accepted, true);
+  assert.equal(kept.errors.length, 0);
+
+  const rescued = await sweepCommunity({
+    community,
+    sources: [],
+    blocks: [],
+    existingUrls: [],
+    model: {
+      id: "test-mini",
+      async complete() {
+        return {
+          text: JSON.stringify({
+            items: [
+              {
+                url: "https://jobs.example/design-systems",
+                title: "Design Systems Lead",
+                summary: "Own the design system for a Series C startup.",
+                kind: "job",
+                score: 0.24,
+              },
+            ],
+          }),
+          inputTokens: 10,
+          outputTokens: 10,
+        };
+      },
+    },
+    rates: { inputPerMillion: 0.15, outputPerMillion: 0.6 },
+    budget: new Budget(2),
+    ctx: {
+      fetch: async () => new Response("missing", { status: 404 }),
+      search: {
+        id: "web",
+        async search() {
+          return {
+            hits: [
+              {
+                url: "https://jobs.example/design-systems",
+                title: "Design Systems Lead",
+                snippet: "Own the design system for a Series C startup.",
+              },
+            ],
+          };
+        },
+      },
+    },
+  });
+  assert.deepEqual(
+    rescued.items.map((entry) => entry.url),
+    ["https://jobs.example/design-systems"],
+  );
+  assert.equal((rescued.items[0]?.score ?? 0) >= 0.45, true);
+  assert.equal(rescued.considered[0]?.accepted, true);
+  assert.equal(rescued.errors.length, 0);
+
+  const skippedFunding = await sweepCommunity({
+    community,
+    sources: [],
+    blocks: [],
+    existingUrls: [],
+    model: {
+      id: "test-mini",
+      async complete() {
+        return {
+          text: JSON.stringify({
+            items: [
+              {
+                url: "https://evilmartians.com/chronicles/devtools-funding",
+                title: "We analyzed 1,140 devtools funding rounds",
+                summary: "Who’s writing checks for Series B startups.",
+                kind: "article",
+                score: 0.28,
+              },
+            ],
+          }),
+          inputTokens: 10,
+          outputTokens: 10,
+        };
+      },
+    },
+    rates: { inputPerMillion: 0.15, outputPerMillion: 0.6 },
+    budget: new Budget(2),
+    ctx: {
+      fetch: async () => new Response("missing", { status: 404 }),
+      search: {
+        id: "web",
+        async search() {
+          return {
+            hits: [
+              {
+                url: "https://evilmartians.com/chronicles/devtools-funding",
+                title: "We analyzed 1,140 devtools funding rounds",
+                snippet: "Who’s writing checks for Series B startups.",
+              },
+            ],
+          };
+        },
+      },
+    },
+  });
+  assert.equal(skippedFunding.items.length, 0);
+  assert.equal(skippedFunding.considered.some((row) => row.accepted), false);
 });
 
 test("search follows the page, likes, and skips", () => {
@@ -447,6 +1438,15 @@ test("search follows the page, likes, and skips", () => {
   assert.match(text, /Already on the page:\nSnipsnap https:\/\/x.com\/ethanwatsup\/status\/1/);
   assert.match(text, /Liked:\nSIMnet https:\/\/ethan.example\/case/);
   assert.match(text, /Skipped:\nFurniture https:\/\/ethan.example\/old/);
+  assert.match(communitySearchText(community, blocks, cues, "more case studies"), /Focus this look: more case studies/);
+  assert.match(fallbackLookMessage(0, [], false), /nothing new fit/i);
+  assert.match(fallbackLookMessage(2, [], false), /2 new items/);
+  assert.match(fallbackLookMessage(2, [], false, true), /2 suggestions below/i);
+  assert.match(fallbackLookMessage(1, [], false, true), /1 suggestion below/i);
+  assert.match(
+    fallbackLookMessage(0, ["Google is temporarily overloaded. Try again in a moment."], false),
+    /Search was overloaded.*ended without new finds/i,
+  );
   assert.deepEqual(communitySeedUrls(community, blocks, cues).slice(0, 3), [
     "https://ethan.example/case",
     "https://x.com/ethanwatsup/status/1",
@@ -507,7 +1507,7 @@ test("a found personal site is read for case studies, accounts, and tweets", asy
       search: {
         id: "web",
         async search() {
-          return [{ url: "https://ethanwatsup.com/", title: "Ethan Watson", snippet: "Product designer portfolio." }];
+          return { hits: [{ url: "https://ethanwatsup.com/", title: "Ethan Watson", snippet: "Product designer portfolio." }] };
         },
       },
     },
@@ -556,7 +1556,7 @@ test("a sweep reads case studies and posts from the person's site", async () => 
         }
         return new Response("missing", { status: 404 });
       },
-      search: { id: "web", async search() { return []; } },
+      search: { id: "web", async search() { return { hits: [] }; } },
     },
   });
   const byUrl = new Map(result.items.map((entry) => [entry.url, entry]));
@@ -610,7 +1610,7 @@ test("a portfolio already on the page is opened for case studies, accounts, and 
         }
         return new Response("missing", { status: 404 });
       },
-      search: { id: "web", async search() { return []; } },
+      search: { id: "web", async search() { return { hits: [] }; } },
     },
   });
   const byUrl = new Map(result.items.map((entry) => [entry.url, entry]));
@@ -821,6 +1821,17 @@ test("a similar-page search looks up the site, and a community search keeps the 
     ),
     "personal sites of interface designers a case study of interface work",
   );
+  assert.match(
+    htmlSearchQuery(
+      "Name: Product Designer Job Applications\nCommunity profile: Especially dev tools, startups Series B-E, and 3-5 years of experience preferred",
+      "project",
+    ),
+    /Product Designer jobs ashby OR greenhouse OR lever OR wellfound OR "work at a startup".*\(20\d{2} OR hiring\)/,
+  );
+  assert.match(
+    htmlSearchQuery("recent job listings like https://jobs.ashbyhq.com/hume/1", "project"),
+    /jobs\.ashbyhq\.com.*ashby OR greenhouse OR lever OR wellfound/,
+  );
 });
 
 test("brave results keep the linked page and its snippet", () => {
@@ -910,6 +1921,310 @@ test("google search follows grounding redirects to the page", async () => {
   assert.equal(result.hits[0]?.url, "https://ethan.example/about");
   assert.equal(result.hits[0]?.title, "Ethan Watson");
   assert.equal(result.hits[0]?.snippet, "Personal site");
+});
+
+test("google search keeps unloadable ats board urls for later expansion", async () => {
+  const calls: string[] = [];
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = String(input);
+    calls.push(url);
+    if (url.includes("generateContent")) {
+      return Response.json({
+        candidates: [{
+          content: {
+            parts: [{ text: JSON.stringify({ results: [{ url: "https://boards.greenhouse.io/linear", title: "Linear Careers", snippet: "Jobs" }] }) }],
+          },
+        }],
+        usageMetadata: { promptTokenCount: 2, candidatesTokenCount: 2 },
+      });
+    }
+    return new Response("missing", { status: 404 });
+  };
+  const result = await modelWebSearch({
+    provider: "google",
+    apiKey: "key",
+    model: "gemini-2.5-flash-lite",
+    query: "Name: Product Designer Job Applications\nCommunity profile: Series B-E",
+    limit: 3,
+    fetchImpl,
+    focus: "project",
+  });
+  assert.equal(result.hits.length, 1);
+  assert.equal(result.hits[0]?.url, "https://boards.greenhouse.io/linear");
+  assert.equal(calls.some((url) => url.includes("search.brave.com")), false);
+});
+
+test("google search falls back to html search when grounding scrapes stay on vertex", async () => {
+  const calls: string[] = [];
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = String(input);
+    calls.push(url);
+    if (url.includes("generateContent")) {
+      return Response.json({
+        candidates: [{
+          content: { parts: [{ text: "See jobs." }] },
+          groundingMetadata: {
+            groundingChunks: [{
+              web: { uri: "https://vertexaisearch.cloud.google.com/grounding-api-redirect/abc", title: "Job" },
+            }],
+          },
+        }],
+        usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 2 },
+      });
+    }
+    if (url.includes("vertexaisearch.cloud.google.com")) {
+      const response = new Response("<title>Redirect</title>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+      Object.defineProperty(response, "url", { value: url });
+      return response;
+    }
+    if (url.includes("search.brave.com")) {
+      return new Response(
+        '<div class="result-content"><a href="https://jobs.example/posting"><div class="title search-snippet-title">Product Designer</div></a><div class="generic-snippet"><div class="content line-clamp-dynamic">Series B startup</div></div></div>',
+        { status: 200, headers: { "content-type": "text/html" } },
+      );
+    }
+    return new Response("<title>Product Designer</title><meta name=\"description\" content=\"Series B startup\">", {
+      status: 200,
+      headers: { "content-type": "text/html" },
+    });
+  };
+  const result = await modelWebSearch({
+    provider: "google",
+    apiKey: "key",
+    model: "gemini-3.5-flash-lite",
+    query: "Name: Product Designer Job Applications\nCommunity profile: Series B-E dev tools",
+    limit: 3,
+    fetchImpl,
+    focus: "project",
+  });
+  assert.equal(result.hits.length, 1);
+  assert.equal(result.hits[0]?.url, "https://jobs.example/posting");
+  assert.equal(result.hits[0]?.title, "Product Designer");
+  assert.equal(calls.some((url) => url.includes("search.brave.com")), true);
+});
+
+test("search prompt focuses project communities on job boards", () => {
+  assert.match(searchGuidance("project"), /Ashby|Greenhouse|Lever|Wellfound|Work at a Startup/i);
+  assert.match(searchGuidance("project"), /funding roundups|startups-to-watch|industry blogs/i);
+  assert.match(searchGuidance("people"), /person's own site|GitHub|Twitter/i);
+  assert.match(searchPrompt("Name: Jobs\nCommunity profile: Design roles", 4, "project"), /Wellfound|Ashby/);
+  assert.equal(searchPrompt("Name: Jobs", 2, "project").includes("person's own site"), false);
+});
+
+test("empty search notes explain unloadable urls and model text", () => {
+  assert.match(
+    emptySearchNote(
+      { text: "No public boards matched.", extra: "" },
+      [{ url: "https://vertexaisearch.cloud.google.com/x", title: "Job", snippet: "" }],
+    ),
+    /none could be loaded.*Model said: No public boards matched/s,
+  );
+  assert.equal(emptySearchNote({ text: "", extra: "" }, []), "The model returned no pages.");
+  assert.equal(emptySearchNote({ text: "I am not sure.", extra: "" }, []), "Model said: I am not sure.");
+});
+
+test("google search notes the model reply when nothing can be loaded", async () => {
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("generateContent")) {
+      return Response.json({
+        candidates: [{
+          content: { parts: [{ text: "I could not find public career pages that match." }] },
+          groundingMetadata: {
+            groundingChunks: [{
+              web: { uri: "https://vertexaisearch.cloud.google.com/grounding-api-redirect/abc", title: "Job" },
+            }],
+          },
+        }],
+        usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 2 },
+      });
+    }
+    if (url.includes("vertexaisearch.cloud.google.com")) {
+      const response = new Response("<title>Redirect</title>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+      Object.defineProperty(response, "url", { value: url });
+      return response;
+    }
+    if (url.includes("search.brave.com") || url.includes("duckduckgo.com")) {
+      return new Response("", { status: 200, headers: { "content-type": "text/html" } });
+    }
+    return new Response("missing", { status: 404 });
+  };
+  const result = await modelWebSearch({
+    provider: "google",
+    apiKey: "key",
+    model: "gemini-3.5-flash-lite",
+    query: "Name: Product Designer Job Applications\nCommunity profile: Series B-E",
+    limit: 3,
+    fetchImpl,
+    focus: "project",
+  });
+  assert.equal(result.hits.length, 0);
+  assert.match(result.note ?? "", /none could be loaded|Web search failed|Model said/i);
+  assert.match(result.note ?? "", /could not find public career pages|Web search failed/i);
+});
+
+test("preferAtsHits puts greenhouse and ashby boards ahead of blogs", () => {
+  const ordered = preferAtsHits(
+    [
+      { url: "https://blog.example/product-designer-trends", title: "Trends", snippet: "" },
+      { url: "https://boards.greenhouse.io/linear", title: "Linear", snippet: "Careers" },
+      { url: "https://news.example/funding", title: "Funding", snippet: "" },
+      { url: "https://jobs.ashbyhq.com/hume", title: "Hume", snippet: "Jobs" },
+    ],
+    3,
+  );
+  assert.deepEqual(
+    ordered.map((hit) => hit.url),
+    ["https://boards.greenhouse.io/linear", "https://jobs.ashbyhq.com/hume", "https://blog.example/product-designer-trends"],
+  );
+});
+
+test("tavily api hits parse results and skip sensitive urls", async () => {
+  const fetchImpl: typeof fetch = async (input, init) => {
+    assert.equal(String(input), "https://api.tavily.com/search");
+    assert.equal(init?.method, "POST");
+    const headers = init?.headers as Record<string, string> | undefined;
+    assert.equal(headers?.authorization, "Bearer tavily-key");
+    const body = JSON.parse(String(init?.body)) as { time_range?: string; query?: string };
+    assert.equal(body.time_range, "week");
+    return Response.json({
+      results: [
+        { url: "https://boards.greenhouse.io/linear", title: "Linear Careers", content: "Open roles" },
+        { url: "https://www.linkedin.com/jobs/view/1", title: "LinkedIn", content: "Login" },
+        { url: "https://jobs.ashbyhq.com/hume", title: "Hume", content: "Product Designer" },
+      ],
+    });
+  };
+  const hits = await tavilyApiHits("product designer ashby", 5, "tavily-key", fetchImpl, "week");
+  assert.deepEqual(
+    hits.map((hit) => hit.url),
+    ["https://boards.greenhouse.io/linear", "https://jobs.ashbyhq.com/hume"],
+  );
+  assert.equal(hits[0]?.title, "Linear Careers");
+});
+
+test("project search with tavily key skips gemini grounding and uses tavily", async () => {
+  const calls: string[] = [];
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = String(input);
+    calls.push(url);
+    if (url.includes("api.tavily.com/search")) {
+      return Response.json({
+        results: [
+          { url: "https://boards.greenhouse.io/linear", title: "Linear Careers", content: "Jobs" },
+          { url: "https://design.blog/trends", title: "Trends", content: "Not a job" },
+        ],
+      });
+    }
+    if (url.includes("boards.greenhouse.io/linear")) {
+      return new Response("<title>Linear Careers</title><meta name=\"description\" content=\"Jobs\">", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    }
+    if (url.includes("design.blog")) {
+      return new Response("<title>Trends</title>", { status: 200, headers: { "content-type": "text/html" } });
+    }
+    return Response.json({ error: { message: "should not call gemini" } }, { status: 500 });
+  };
+  const result = await modelWebSearch({
+    provider: "google",
+    apiKey: "gemini-key",
+    model: "gemini-2.5-flash-lite",
+    query: "Name: Product Designer Job Applications\nCommunity profile: Series B-E",
+    limit: 3,
+    fetchImpl,
+    focus: "project",
+    tavilyApiKey: "tavily-key",
+  });
+  assert.equal(calls.some((url) => url.includes("generativelanguage.googleapis.com")), false);
+  assert.equal(calls.some((url) => url.includes("api.tavily.com")), true);
+  assert.equal(calls.some((url) => url.includes("api.search.brave.com")), false);
+  assert.equal(result.hits[0]?.url, "https://boards.greenhouse.io/linear");
+  assert.equal(result.inputTokens, 0);
+  assert.equal(result.outputTokens, 0);
+});
+
+test("project tavily search widens time_range to month when the week is empty", async () => {
+  const ranges: string[] = [];
+  const fetchImpl: typeof fetch = async (_input, init) => {
+    const body = JSON.parse(String(init?.body)) as { time_range?: string };
+    ranges.push(body.time_range ?? "");
+    if (body.time_range === "week") return Response.json({ results: [] });
+    return Response.json({
+      results: [{ url: "https://jobs.ashbyhq.com/hume", title: "Hume", content: "Product Designer" }],
+    });
+  };
+  const pageFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url.includes("api.tavily.com")) return fetchImpl(input, init);
+    if (url.includes("jobs.ashbyhq.com/hume")) {
+      return new Response("<title>Hume</title>", { status: 200, headers: { "content-type": "text/html" } });
+    }
+    return new Response("missing", { status: 404 });
+  };
+  const result = await modelWebSearch({
+    provider: "google",
+    apiKey: "gemini-key",
+    model: "gemini-2.5-flash-lite",
+    query: "Name: Product Designer Job Applications\nCommunity profile: Series B-E",
+    limit: 3,
+    fetchImpl: pageFetch,
+    focus: "project",
+    tavilyApiKey: "tavily-key",
+  });
+  assert.deepEqual(ranges, ["week", "month"]);
+  assert.equal(result.hits[0]?.url, "https://jobs.ashbyhq.com/hume");
+});
+
+test("project google search merges html hits when grounding returns only blogs", async () => {
+  const calls: string[] = [];
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = String(input);
+    calls.push(url);
+    if (url.includes("generateContent")) {
+      return Response.json({
+        candidates: [{
+          content: {
+            parts: [{ text: JSON.stringify({ results: [{ url: "https://blog.example/trends", title: "Trends", snippet: "Design blog" }] }) }],
+          },
+        }],
+        usageMetadata: { promptTokenCount: 2, candidatesTokenCount: 2 },
+      });
+    }
+    if (url.includes("blog.example/trends")) {
+      return new Response("<title>Trends</title>", { status: 200, headers: { "content-type": "text/html" } });
+    }
+    if (url.includes("search.brave.com")) {
+      return new Response(
+        '<div class="result-content"><a href="https://boards.greenhouse.io/linear"><div class="title search-snippet-title">Linear</div></a><div class="generic-snippet"><div class="content line-clamp-dynamic">Careers</div></div></div>',
+        { status: 200, headers: { "content-type": "text/html" } },
+      );
+    }
+    if (url.includes("boards.greenhouse.io/linear")) {
+      return new Response("<title>Linear</title>", { status: 200, headers: { "content-type": "text/html" } });
+    }
+    return new Response("missing", { status: 404 });
+  };
+  const result = await modelWebSearch({
+    provider: "google",
+    apiKey: "key",
+    model: "gemini-2.5-flash-lite",
+    query: "Name: Product Designer Job Applications\nCommunity profile: Series B-E",
+    limit: 3,
+    fetchImpl,
+    focus: "project",
+  });
+  assert.equal(calls.some((url) => url.includes("api.search.brave.com")), false);
+  assert.equal(calls.some((url) => url.includes("search.brave.com/search")), true);
+  assert.equal(result.hits.some((hit) => hit.url.includes("boards.greenhouse.io/linear")), true);
+  assert.equal(result.hits[0]?.url, "https://boards.greenhouse.io/linear");
 });
 
 test("search hits keep real urls from model json", () => {
@@ -1047,4 +2362,611 @@ test("a page dropped from a tab lands first", () => {
   });
   assert.deepEqual(again.visual, open.visual);
   assert.deepEqual(again.pinned, open.pinned);
+});
+
+test("openrouter complete posts to openrouter with free model defaults", async () => {
+  assert.deepEqual(defaultRates("openrouter/free"), { inputPerMillion: 0, outputPerMillion: 0 });
+  assert.deepEqual(defaultRates("meta-llama/llama-3.3-70b-instruct:free"), { inputPerMillion: 0, outputPerMillion: 0 });
+  const saw: { url: string; authorization: string | null; title: string | null; model: unknown } = {
+    url: "",
+    authorization: null,
+    title: null,
+    model: null,
+  };
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const headers = new Headers(init?.headers);
+    saw.url = String(input);
+    saw.authorization = headers.get("authorization");
+    saw.title = headers.get("x-title");
+    saw.model = (JSON.parse(String(init?.body)) as { model?: unknown }).model;
+    return Response.json({
+      choices: [{ message: { content: '{"ok":true}' } }],
+      usage: { prompt_tokens: 3, completion_tokens: 2 },
+    });
+  };
+  const model = createOpenRouter("or-key", "openrouter/free", fetchImpl);
+  const result = await model.complete({ system: "sys", user: "hi" });
+  assert.equal(saw.url, "https://openrouter.ai/api/v1/chat/completions");
+  assert.equal(saw.authorization, "Bearer or-key");
+  assert.equal(saw.title, "Kom");
+  assert.equal(saw.model, "openrouter/free");
+  assert.equal(result.text, '{"ok":true}');
+  assert.equal(result.inputTokens, 3);
+  assert.equal(result.outputTokens, 2);
+});
+
+test("openrouter search uses html search instead of model grounding", async () => {
+  const calls: string[] = [];
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = String(input);
+    calls.push(url);
+    if (url.includes("search.brave.com")) {
+      return new Response(
+        `<div class="result-content"><a href="https://example.com/job"><span class="search-snippet-title">Role</span></a><div class="line-clamp-dynamic">Hiring</div></div>`,
+        { status: 200, headers: { "content-type": "text/html" } },
+      );
+    }
+    if (url.includes("example.com/job")) {
+      return new Response("<html><title>Role</title><meta name=\"description\" content=\"Hiring\"></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    }
+    return new Response("no", { status: 404 });
+  };
+  const result = await modelWebSearch({
+    provider: "openrouter",
+    apiKey: "or-key",
+    model: "openrouter/free",
+    query: "Name: Design\nLook for: product designer jobs",
+    limit: 3,
+    fetchImpl,
+    focus: "connecting",
+  });
+  assert.equal(calls.some((url) => url.includes("openrouter.ai")), false);
+  assert.equal(calls.some((url) => url.includes("search.brave.com") || url.includes("duckduckgo.com")), true);
+  assert.ok(result.hits.length >= 1);
+});
+
+test("google complete retries after 503 then succeeds", async () => {
+  let attempts = 0;
+  const fetchImpl: typeof fetch = async () => {
+    attempts += 1;
+    if (attempts < 3) return Response.json({ error: { message: "overloaded" } }, { status: 503 });
+    return Response.json({
+      candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }],
+      usageMetadata: { promptTokenCount: 2, candidatesTokenCount: 1 },
+    });
+  };
+  const model = createGoogle("key", "gemini-3.5-flash-lite", fetchImpl);
+  const result = await model.complete({ system: "sys", user: "hi" });
+  assert.equal(attempts, 3);
+  assert.equal(result.text, '{"ok":true}');
+  assert.equal(result.inputTokens, 2);
+  assert.equal(result.outputTokens, 1);
+});
+
+test("google complete surfaces overloaded errors after retries", async () => {
+  const fetchImpl: typeof fetch = async () => Response.json({ error: { message: "overloaded" } }, { status: 503 });
+  const model = createGoogle("key", "gemini-3.5-flash-lite", fetchImpl);
+  await assert.rejects(() => model.complete({ system: "sys", user: "hi" }), /temporarily overloaded/);
+  assert.equal(providerErrorMessage("Google", 503), "Google is temporarily overloaded. Try again in a moment.");
+});
+
+test("google web search aborts when the caller cancels", async () => {
+  const fetchImpl: typeof fetch = async () => {
+    throw new DOMException("This operation was aborted", "AbortError");
+  };
+  await assert.rejects(
+    () =>
+      modelWebSearch({
+        provider: "google",
+        apiKey: "key",
+        model: "gemini-3.5-flash-lite",
+        query: "product designer jobs",
+        limit: 3,
+        fetchImpl,
+        focus: "connecting",
+      }),
+    (error: unknown) =>
+      error instanceof Error && (error.name === "AbortError" || /aborted/i.test(error.message)),
+  );
+});
+
+test("page inventory and page-edit validation keep known ids only", async () => {
+  const {
+    extractPageFilterPhrase,
+    formatPageInventory,
+    pageEditFromCompactFilter,
+    pageEditFromTitleFilter,
+    pageEditLabels,
+    pageInventoryFrom,
+    parseCompactPageEditFilter,
+    parsePageEditProposal,
+    validatePageEdit,
+  } = await import("./page-edit.ts");
+  const blocks: Block[] = [
+    {
+      id: "b1",
+      communityId: "c1",
+      position: 0,
+      kind: "text",
+      text: "Keep this note",
+      url: "",
+      title: "",
+    },
+    {
+      id: "b2",
+      communityId: "c1",
+      position: 1,
+      kind: "website",
+      text: "",
+      url: "https://example.com/design",
+      title: "Design link",
+    },
+  ];
+  const items: Item[] = [
+    {
+      id: "i1",
+      communityId: "c1",
+      url: "https://jobs.example/pd",
+      title: "Product Designer",
+      summary: "Role",
+      kind: "job",
+      sourceId: null,
+      foundAt: "2026-01-01T00:00:00.000Z",
+      score: 0.9,
+      status: null,
+      eventDate: null,
+      venue: null,
+      price: null,
+    },
+    {
+      id: "i2",
+      communityId: "c1",
+      url: "https://jobs.example/eng",
+      title: "Software Engineer",
+      summary: "Role",
+      kind: "job",
+      sourceId: null,
+      foundAt: "2026-01-01T00:00:00.000Z",
+      score: 0.8,
+      status: null,
+      eventDate: null,
+      venue: null,
+      price: null,
+    },
+  ];
+  const inventory = pageInventoryFrom(blocks, items);
+  assert.equal(inventory.length, 4);
+  assert.match(formatPageInventory(inventory), /item:i1/);
+  assert.match(formatPageInventory(inventory), /Product Designer/);
+
+  const parsed = parsePageEditProposal({
+    summary: "Remove non Product Designer listings",
+    ops: [
+      { action: "remove", target: "item", id: "i2" },
+      { action: "remove", target: "item", id: "missing" },
+      { action: "remove", target: "block", id: "b2" },
+      { action: "edit", target: "item", id: "i1", title: "Product Designer" },
+      { action: "add", target: "block", kind: "text", text: "Hiring notes" },
+      { action: "add", target: "item", url: "" },
+    ],
+  });
+  assert.ok(parsed);
+  const validated = validatePageEdit(parsed, inventory);
+  assert.ok(validated);
+  assert.equal(validated.ops.length, 4);
+  assert.deepEqual(
+    validated.ops.map((op) => ("id" in op ? `${op.action}:${op.target}:${op.id}` : `${op.action}:${op.target}`)),
+    ["remove:item:i2", "remove:block:b2", "edit:item:i1", "add:block"],
+  );
+  assert.deepEqual(pageEditLabels(validated, inventory).slice(0, 2), ["Software Engineer", "Design link"]);
+  assert.equal(validatePageEdit({ summary: "", ops: [{ action: "remove", target: "item", id: "nope" }] }, inventory), null);
+
+  const keepFilter = parseCompactPageEditFilter({
+    mode: "keep",
+    ids: ["item:i1", "nope", "b1"],
+    summary: "Keep Product Designer and note",
+    message: "I'll remove the mismatches.",
+  });
+  assert.ok(keepFilter);
+  const keepEdit = pageEditFromCompactFilter(keepFilter, inventory);
+  assert.ok(keepEdit);
+  assert.deepEqual(
+    keepEdit.ops.map((op) => `${op.target}:${"id" in op ? op.id : ""}`),
+    ["block:b2", "item:i2"],
+  );
+
+  const removeFilter = parseCompactPageEditFilter({
+    mode: "remove",
+    ids: ["item:i2", "missing", "i1"],
+    summary: "",
+    message: "",
+  });
+  assert.ok(removeFilter);
+  const removeEdit = pageEditFromCompactFilter(removeFilter, inventory);
+  assert.ok(removeEdit);
+  assert.deepEqual(
+    removeEdit.ops.map((op) => `${op.target}:${"id" in op ? op.id : ""}`),
+    ["item:i2", "item:i1"],
+  );
+  assert.equal(pageEditFromCompactFilter({ mode: "remove", ids: ["nope"], summary: "", message: "" }, inventory), null);
+
+  const emptyKeep = pageEditFromCompactFilter({ mode: "keep", ids: [], summary: "Remove all mismatches", message: "" }, inventory);
+  assert.ok(emptyKeep);
+  assert.equal(emptyKeep.ops.length, 4);
+  assert.ok(emptyKeep.ops.every((op) => op.action === "remove"));
+
+  assert.equal(
+    extractPageFilterPhrase("Remove listings that aren't a product designer role", "Product Designer Job Applications"),
+    "product designer",
+  );
+  assert.equal(extractPageFilterPhrase("keep only Product Designer roles", "Jobs"), "Product Designer");
+  assert.equal(extractPageFilterPhrase("Clear the mismatched ones", "Jobs"), "");
+  assert.equal(
+    extractPageFilterPhrase("Remove the bad ones", "Product Designer Job Applications"),
+    "Product Designer",
+  );
+
+  const titleFilter = pageEditFromTitleFilter("product designer", inventory);
+  assert.ok(titleFilter);
+  assert.deepEqual(
+    titleFilter.ops.map((op) => `${op.action}:${op.target}:${"id" in op ? op.id : ""}`),
+    ["remove:block:b1", "remove:block:b2", "remove:item:i2"],
+  );
+  assert.equal(
+    pageEditFromTitleFilter(
+      "product designer",
+      inventory.filter((entry) => entry.id === "i1"),
+    ),
+    null,
+  );
+});
+
+test("plan chat prompt includes page inventory and pageEdit contract", async () => {
+  const { planChatPrompt, recoverPageEditPrompt } = await import("./prompts.ts");
+  const community: Community = {
+    id: "c1",
+    name: "Jobs",
+    emoji: "✦",
+    color: "neutral",
+    type: "project",
+    description: "",
+    taste: emptyTaste(),
+    schedule: "daily",
+    captureEnabled: false,
+    location: null,
+    profileText: null,
+    lastRunAt: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  };
+  const prompt = planChatPrompt(community, [], "Remove anything that isn't Product Designer", "Page entries:\n- item:i2 | job | title=\"Engineer\"");
+  assert.match(prompt.system, /pageEdit/);
+  assert.match(prompt.system, /On-page filters/);
+  assert.match(prompt.system, /never look/);
+  assert.match(prompt.system, /clearest mismatches first/);
+  assert.match(prompt.user, /Page entries/);
+  assert.match(prompt.user, /item:i2/);
+  assert.match(prompt.user, /"look":false/);
+  assert.match(prompt.user, /Remove example/);
+  assert.match(prompt.user, /"action":"remove"/);
+
+  const recover = recoverPageEditPrompt(community, "Remove anything that isn't Product Designer", "Page entries:\n- item:i2 | job | title=\"Engineer\"");
+  assert.match(recover.system, /mode "keep"/);
+  assert.match(recover.system, /ids: \[\]/);
+  assert.match(recover.user, /"mode":"keep"\|"remove"/);
+  assert.match(recover.user, /item:MATCHING_ID/);
+  assert.match(recover.user, /No matches example/);
+});
+
+test("planChatTurn forces look when find intent is refused after overload history", async () => {
+  const { looksLikeLookIntent, planChatTurn } = await import("./agent.ts");
+  assert.equal(looksLikeLookIntent("Find product designer listings from less than two weeks ago"), true);
+  assert.equal(looksLikeLookIntent("Remove listings that aren't Product Designer"), false);
+
+  const community: Community = {
+    id: "c1",
+    name: "Product Designer Job Applications",
+    emoji: "✦",
+    color: "neutral",
+    type: "project",
+    description: "",
+    taste: emptyTaste(),
+    schedule: "daily",
+    captureEnabled: false,
+    location: null,
+    profileText: null,
+    lastRunAt: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  };
+  const model = {
+    id: "test",
+    async complete() {
+      return {
+        text: JSON.stringify({
+          look: false,
+          guidance: "",
+          message: "Google's systems are still experiencing temporary overload.",
+          recommendation: null,
+          pageEdit: null,
+        }),
+        inputTokens: 1,
+        outputTokens: 1,
+      };
+    },
+  };
+  const plan = await planChatTurn(
+    community,
+    [
+      { role: "assistant", text: "Google is temporarily overloaded. Try again in a moment." },
+      { role: "user", text: "Find product designer listings from less than two weeks ago" },
+    ],
+    "Find product designer listings from less than two weeks ago",
+    model,
+    [],
+  );
+  assert.equal(plan.look, true);
+  assert.match(plan.guidance, /product designer/i);
+});
+
+test("planChatTurn edit-intent parse failure does not search", async () => {
+  const { looksLikePageEditIntent, planChatTurn } = await import("./agent.ts");
+  const { pageInventoryFrom } = await import("./page-edit.ts");
+  assert.equal(looksLikePageEditIntent("Remove listings that aren't Product Designer"), true);
+  assert.equal(looksLikePageEditIntent("Find more Product Designer roles"), false);
+
+  const community: Community = {
+    id: "c1",
+    name: "Jobs",
+    emoji: "✦",
+    color: "neutral",
+    type: "project",
+    description: "",
+    taste: emptyTaste(),
+    schedule: "daily",
+    captureEnabled: false,
+    location: null,
+    profileText: null,
+    lastRunAt: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  };
+  const inventory = pageInventoryFrom(
+    [],
+    [
+      {
+        id: "i1",
+        communityId: "c1",
+        url: "https://jobs.example/pd",
+        title: "Product Designer",
+        summary: "Role",
+        kind: "job",
+        sourceId: null,
+        foundAt: "2026-01-01T00:00:00.000Z",
+        score: 0.9,
+        status: null,
+        eventDate: null,
+        venue: null,
+        price: null,
+      },
+      {
+        id: "i2",
+        communityId: "c1",
+        url: "https://jobs.example/eng",
+        title: "Software Engineer",
+        summary: "Role",
+        kind: "job",
+        sourceId: null,
+        foundAt: "2026-01-01T00:00:00.000Z",
+        score: 0.8,
+        status: null,
+        eventDate: null,
+        venue: null,
+        price: null,
+      },
+      {
+        id: "i3",
+        communityId: "c1",
+        url: "https://jobs.example/pm",
+        title: "Product Manager - Postgres",
+        summary: "Role",
+        kind: "job",
+        sourceId: null,
+        foundAt: "2026-01-01T00:00:00.000Z",
+        score: 0.7,
+        status: null,
+        eventDate: null,
+        venue: null,
+        price: null,
+      },
+      {
+        id: "i4",
+        communityId: "c1",
+        url: "https://jobs.example/sec",
+        title: "Product Security Engineer",
+        summary: "Role",
+        kind: "job",
+        sourceId: null,
+        foundAt: "2026-01-01T00:00:00.000Z",
+        score: 0.6,
+        status: null,
+        eventDate: null,
+        venue: null,
+        price: null,
+      },
+    ],
+  );
+
+  const broken = await planChatTurn(
+    community,
+    [],
+    "Remove listings that aren't a product designer role",
+    {
+      id: "test",
+      async complete({ maxTokens }) {
+        assert.ok((maxTokens ?? 0) >= 1200);
+        return { text: "{look:true, truncated", inputTokens: 10, outputTokens: 5 };
+      },
+    },
+    inventory,
+  );
+  assert.equal(broken.look, false);
+  assert.ok(broken.pageEdit);
+  assert.deepEqual(
+    broken.pageEdit?.ops.map((op) => ("id" in op ? op.id : "")),
+    ["i2", "i3", "i4"],
+  );
+  assert.match(broken.message, /aren't product designer/i);
+
+  let recoverCalls = 0;
+  const recovered = await planChatTurn(
+    community,
+    [],
+    "Please remove any job listings that dont have a Product Designer role",
+    {
+      id: "test",
+      async complete({ maxTokens, user }) {
+        recoverCalls += 1;
+        assert.ok((maxTokens ?? 0) >= 1200);
+        if (recoverCalls === 1) return { text: "{look:true, truncated", inputTokens: 10, outputTokens: 5 };
+        assert.match(user, /"mode":"keep"\|"remove"/);
+        return {
+          text: JSON.stringify({
+            message: "I'll remove non Product Designer listings.",
+            summary: "Remove non Product Designer listings",
+            mode: "keep",
+            ids: ["item:i1"],
+          }),
+          inputTokens: 10,
+          outputTokens: 40,
+        };
+      },
+    },
+    inventory,
+  );
+  assert.equal(recoverCalls, 2);
+  assert.equal(recovered.look, false);
+  assert.ok(recovered.pageEdit);
+  assert.deepEqual(recovered.pageEdit?.ops, [
+    { action: "remove", target: "item", id: "i2" },
+    { action: "remove", target: "item", id: "i3" },
+    { action: "remove", target: "item", id: "i4" },
+  ]);
+  assert.match(recovered.message, /remove non Product Designer/i);
+
+  let nullEditCalls = 0;
+  const fromNullEdit = await planChatTurn(
+    community,
+    [],
+    "Please remove any job listings that dont have a Product Designer role",
+    {
+      id: "test",
+      async complete() {
+        nullEditCalls += 1;
+        if (nullEditCalls === 1) {
+          return {
+            text: JSON.stringify({
+              look: false,
+              guidance: "",
+              message: "I'll clean the board.",
+              recommendation: { kind: "not-a-source", label: "bad" },
+              pageEdit: { summary: "Nope", ops: [{ action: "remove", target: "item", id: "missing" }] },
+            }),
+            inputTokens: 10,
+            outputTokens: 20,
+          };
+        }
+        return {
+          text: JSON.stringify({
+            message: "I'll remove the engineer role.",
+            summary: "Remove Software Engineer",
+            mode: "remove",
+            ids: ["item:i2"],
+          }),
+          inputTokens: 10,
+          outputTokens: 20,
+        };
+      },
+    },
+    inventory,
+  );
+  assert.equal(nullEditCalls, 2);
+  assert.equal(fromNullEdit.look, false);
+  assert.deepEqual(fromNullEdit.pageEdit?.ops, [{ action: "remove", target: "item", id: "i2" }]);
+
+  const fromNullEditFallback = await planChatTurn(
+    community,
+    [],
+    "Please remove any job listings that dont have a Product Designer role",
+    {
+      id: "test",
+      async complete() {
+        return {
+          text: JSON.stringify({
+            look: true,
+            guidance: "product designer",
+            message: "Looking…",
+            recommendation: null,
+            pageEdit: null,
+          }),
+          inputTokens: 10,
+          outputTokens: 20,
+        };
+      },
+    },
+    inventory,
+  );
+  assert.equal(fromNullEditFallback.look, false);
+  assert.deepEqual(
+    fromNullEditFallback.pageEdit?.ops.map((op) => ("id" in op ? op.id : "")),
+    ["i2", "i3", "i4"],
+  );
+
+  const failedClosed = await planChatTurn(
+    community,
+    [],
+    "Clear the mismatched ones",
+    {
+      id: "test",
+      async complete() {
+        return { text: "{look:true, truncated", inputTokens: 10, outputTokens: 5 };
+      },
+    },
+    inventory,
+  );
+  assert.equal(failedClosed.look, false);
+  assert.equal(failedClosed.pageEdit, null);
+  assert.match(failedClosed.message, /couldn't prepare those board changes/i);
+
+  let seenMaxTokens = 0;
+  const valid = await planChatTurn(
+    community,
+    [],
+    "Please remove any job listings that dont have a Product Designer role",
+    {
+      id: "test",
+      async complete({ maxTokens }) {
+        seenMaxTokens = maxTokens ?? 0;
+        return {
+          text: JSON.stringify({
+            look: "true",
+            guidance: "only Product Designer",
+            message: "I'll remove non Product Designer listings.",
+            recommendation: null,
+            pageEdit: {
+              summary: "Remove non Product Designer listings",
+              ops: [{ action: "remove", target: "item", id: "i2" }],
+            },
+          }),
+          inputTokens: 10,
+          outputTokens: 40,
+        };
+      },
+    },
+    inventory,
+  );
+  assert.ok(seenMaxTokens >= 1200);
+  assert.equal(valid.look, false);
+  assert.ok(valid.pageEdit);
+  assert.deepEqual(valid.pageEdit?.ops, [{ action: "remove", target: "item", id: "i2" }]);
 });
